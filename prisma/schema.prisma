@@ -1,0 +1,296 @@
+// This is your Prisma schema file,
+// learn more about it in the docs: https://pris.ly/d/prisma-schema
+
+generator client {
+  provider = "prisma-client-js"
+ 
+}
+
+datasource db {
+  provider = "mysql"
+  url      = env("DATABASE_URL")
+}
+// --- ENUMS ---
+enum BookingStatus {
+  //pending          // 1. Baru dibuat user, menunggu konfirmasi Admin (Jadwal avail gak?)
+  waiting_payment       // 2. Admin ACC jadwal, menunggu User bayar DP
+  dp_paid          // 3. DP Lunas (Jadwal Locked / Folder Created)
+  in_progress      // 4. Hari H Shoot / Editing
+  waiting_final    // 5. [BARU] Sesi foto kelar, menunggu pelunasan
+  paid             // 6. Lunas Full (Semua tagihan beres)
+  completed        // 7. File dikirim, project tutup
+  canceled         // 8. Batal
+  rejected         // 9. Ditolak Admin diawal
+}
+
+enum PaymentStatus {
+  pending              // Tagihan dibuat, belum dibayar
+  waiting_confirmation // User upload bukti, admin belum cek
+  paid                 // Uang masuk verified
+  rejected             // Bukti tolak
+  expired              // Lewat batas waktu
+}
+
+enum PaymentType {
+  DP
+  PELUNASAN
+}
+
+enum ReqRescheduleStatus {
+  pending
+  approved
+  rejected
+}
+
+enum EventCategory {
+  BOOKING
+  PERSONAL
+  WORK
+  BLOCK
+}
+
+// --- USERS ---
+model User {
+  id         Int      @id @default(autoincrement())
+  name       String
+  email      String   @unique
+  phone      String? 
+  role       String   @default("user")
+  password   String?
+  provider   String   @default("local")
+  providerId String?
+  createdAt  DateTime @default(now()) @map("created_at")
+
+  bookings Booking[]
+}
+
+// --- MASTER DATA: LAYANAN (PACKAGE) ---
+// Ini untuk data seperti "Basic Package", "Premium Package" di UI
+model Layanan {
+  id          Int      @id @default(autoincrement())
+  nama        String   // "Basic Package"
+  kategori    String   // "Prewedding", "Engagement" (Dropdown UI)
+  harga       Int      // Harga Dasar Paket
+  deskripsi   String   @db.Text // List fitur (bisa simpan sbg JSON string atau text biasa)
+  isActive    Boolean  @default(true) // Agar admin bisa sembunyikan paket lama
+  
+  bookings    Booking[]
+}
+
+// --- MASTER DATA: KONSEP (CONCEPT) ---
+// Ini TAMBAHAN BARU sesuai UI "Shoot Concept" (Modern Aesthetic, Rustic, dll)
+model Konsep {
+  id          Int      @id @default(autoincrement())
+  judul       String   // "Modern Aesthetic", "Rustic Garden"
+  kategori    String   // "Indoor", "Outdoor"
+  harga       Int      // Rp 1.500.000
+  deskripsi   String?  @db.Text
+  fotoUrl     String   @map("foto_url") // Gambar thumbnail konsep
+  isActive    Boolean  @default(true)
+
+  bookings    Booking[]
+}
+
+// --- BOOKING (TRANSAKSI UTAMA) ---
+model Booking {
+  id                Int             @id @default(autoincrement())
+  userId            Int
+  layananId         Int
+  konsepId          Int?
+  bookingNumber     String          @unique @map("booking_number")
+  status            BookingStatus   @default(waiting_payment)
+  createdAt         DateTime        @default(now()) @map("created_at")
+
+  // RELATIONS  
+  user        User      @relation(fields: [userId], references: [id])
+  layanan     Layanan   @relation(fields: [layananId], references: [id])
+  konsep      Konsep?   @relation(fields: [konsepId], references: [id])
+
+  pricing     BookingPricing?
+  schedule    BookingSchedule?
+  diskusi     BookingDiskusi?
+  lokasi      BookingLokasi?
+  client      BookingClient?
+
+  pembayaran  Pembayaran[]
+  folder      Folder?
+  kalender    Kalender[]
+  reschedules ReqReschedule[]
+  logs        BookingLog[]
+}
+
+model BookingPricing {
+  id           Int    @id @default(autoincrement())
+  bookingId    Int    @unique
+
+  layananName  String
+  layananPrice Int
+  konsepName   String?
+  konsepPrice  Int?
+
+  subtotal     Int
+  discount     Int @default(0)
+  totalAmount  Int @map("total_amount")
+
+  booking      Booking  @relation(fields: [bookingId], references: [id])
+}
+
+model BookingSchedule {
+  id             Int      @id @default(autoincrement())
+  bookingId      Int      @unique
+
+  tanggalBooking DateTime @map("tanggal_booking")
+  startTime      DateTime
+  endTime        DateTime
+
+  booking        Booking @relation(fields: [bookingId], references: [id])
+}
+
+model BookingDiskusi {
+  id                  Int        @id @default(autoincrement())
+  bookingId           Int        @unique
+
+  tanggalDiskusiAwal  DateTime?
+  tanggalDiskusiAkhir DateTime?
+
+  booking             Booking @relation(fields: [bookingId], references: [id])
+}
+
+model BookingLokasi {
+  id        Int    @id @default(autoincrement())
+  bookingId Int    @unique
+
+  lokasi    String @db.Text
+
+  booking   Booking @relation(fields: [bookingId], references: [id])
+}
+
+model BookingClient {
+  id        Int    @id @default(autoincrement())
+  bookingId Int    @unique
+
+  clientName  String
+  clientPhone String?
+  clientEmail String?
+
+  booking   Booking @relation(fields: [bookingId], references: [id])
+}
+
+
+// --- PEMBAYARAN ---
+model Pembayaran {
+  id              Int           @id @default(autoincrement())
+  bookingId       Int
+  
+  tipe            PaymentType   @default(DP) // DP atau PELUNASAN
+  jumlah          Int           // Nominal yang dibayar (misal 500.000)
+  
+  status          PaymentStatus @default(pending)
+  
+  buktiBayarUrl   String?       @map("bukti_bayar_url") // Sesuai UI Upload Bukti
+  
+  paidAt          DateTime?     @map("paid_at")
+  createdAt       DateTime      @default(now()) @map("created_at")
+
+  booking         Booking       @relation(fields: [bookingId], references: [id])
+}
+
+// --- KALENDER (Sesuai Diskusi Sebelumnya) ---
+model Kalender {
+  id          Int           @id @default(autoincrement())
+  bookingId   Int?      
+  booking     Booking?      @relation(fields: [bookingId], references: [id])
+
+  title       String        
+  category    EventCategory @default(BOOKING) 
+
+  tanggal     DateTime      @map("tanggal")
+  startTime   String?       @map("start_time") 
+  endTime     String?       @map("end_time")
+  
+  deskripsi   String?       @db.Text
+  isBooked    Boolean       @default(true) 
+
+  createdAt   DateTime      @default(now()) @map("created_at")
+}
+
+// --- MODELS LAIN (TETAP SAMA) ---
+model Folder {
+  id          Int       @id @default(autoincrement())
+  bookingId   Int       @unique
+  nama        String
+  path        String
+  createdAt   DateTime  @default(now()) @map("created_at")
+  booking     Booking   @relation(fields: [bookingId], references: [id])
+  hasilFoto   HasilFoto[]
+}
+
+model BookingLog {
+  id          Int           @id @default(autoincrement())
+  bookingId   Int
+  oldStatus   BookingStatus?
+  newStatus   BookingStatus
+  catatan     String?       @db.Text
+  createdAt   DateTime      @default(now()) @map("created_at")
+  booking     Booking       @relation(fields: [bookingId], references: [id])
+}
+
+model HasilFoto {
+  id            Int      @id @default(autoincrement())
+  folderId      Int
+  fileUrl       String   @map("file_url")
+  thumbnailUrl  String?  @map("thumbnail_url")
+  deskripsi     String?  @db.Text
+  createdAt     DateTime @default(now()) @map("created_at")
+  folder        Folder   @relation(fields: [folderId], references: [id])
+}
+
+model ReqReschedule {
+  id          Int                 @id @default(autoincrement())
+  bookingId   Int
+  oldDate     DateTime?           @map("old_date")
+  newDate     DateTime?           @map("new_date")
+  alasan      String?             @db.Text
+  status      ReqRescheduleStatus @default(pending)
+  createdAt   DateTime            @default(now()) @map("created_at")
+  booking     Booking             @relation(fields: [bookingId], references: [id])
+  logs        ReqRescheduleLog[]
+}
+
+model ReqRescheduleLog {
+  id            Int                 @id @default(autoincrement())
+  rescheduleId  Int
+  oldStatus     ReqRescheduleStatus?
+  newStatus     ReqRescheduleStatus
+  catatan       String?             @db.Text
+  createdAt     DateTime            @default(now()) @map("created_at")
+  reschedule    ReqReschedule       @relation(fields: [rescheduleId], references: [id])
+}
+
+enum PortfolioStatus {
+  draft
+  publish
+}
+
+model Portfolio {
+  id           Int              @id @default(autoincrement())
+  judul        String
+  deskripsi    String          @db.Text
+  tags         String
+  tanggal      DateTime
+  fotoUrl      String          @map("foto_url")
+  
+  status       PortfolioStatus  @default(draft)
+  visibility   String           @default("portfolio")
+
+  createdAt    DateTime         @default(now()) @map("created_at")
+}
+
+
+// --- ABOUT ---
+model AboutUs {
+  id        Int     @id @default(autoincrement())
+  judul     String
+  deskripsi String? @db.Text
+  fotoUrl   String? @map("foto_url")
+}
