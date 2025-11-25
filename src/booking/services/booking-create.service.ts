@@ -86,7 +86,7 @@ export class BookingCreateService {
     const subtotal = hargaPaket + hargaKonsep;
     const discount = 0; // Logic diskon manual/voucher bisa disini
     const totalAmount = subtotal - discount;
-    const dpAmount = 500000; // Nominal DP default
+    const dpAmount = totalAmount * 0.5; // Nominal DP default
 
     // Generate Nomor Booking
     const bookingNumber = await this.generateBookingNumber();

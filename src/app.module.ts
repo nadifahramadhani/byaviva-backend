@@ -7,6 +7,7 @@ import { PortofolioModule } from './portofolio/portofolio.module';
 import { AboutUsModule } from './about-us/about-us.module';
 import { KonsepModule } from './konsep/konsep.module';
 import { BookingModule } from './booking/booking.module';
+import { PaymentModule } from './pembayaran/payment.module';
 
 @Module({
   imports: [
@@ -18,6 +19,7 @@ import { BookingModule } from './booking/booking.module';
     AboutUsModule,
     KonsepModule,
     BookingModule,
+    PaymentModule,
   ],
 })
 export class AppModule {}
