@@ -93,19 +93,18 @@ export class BookingCreateService {
 
     // 6. EKSEKUSI DATABASE DENGAN TRANSACTION
     return await this.prisma.$transaction(async (tx) => {
-      // A. Simpan Booking Utama
+      // A. Simpan Booking Utama (Status: waiting_payment)
       const newBooking = await tx.booking.create({
         data: {
           userId: userId,
           layananId: dto.layananId,
           konsepId: dto.konsepId,
-          bookingNumber: bookingNumber,
-          status: 'waiting_payment',
+          bookingNumber: await this.generateBookingNumber(),
+          status: 'waiting_payment', // 👈 Ini kuncinya! Frontend baca ini untuk tampilkan page Upload
         },
       });
 
-      // B. [BARU] Simpan Info Client (Tamu)
-      // Sesuai schema BookingClient
+      // B. Simpan BookingClient
       await tx.bookingClient.create({
         data: {
           bookingId: newBooking.id,
@@ -115,7 +114,7 @@ export class BookingCreateService {
         },
       });
 
-      // C. Simpan Pricing (Snapshot Harga)
+      // C. Simpan Pricing (PENTING: Ini acuan harga DP nanti)
       await tx.bookingPricing.create({
         data: {
           bookingId: newBooking.id,
@@ -125,11 +124,11 @@ export class BookingCreateService {
           konsepPrice: hargaKonsep,
           subtotal: subtotal,
           discount: discount,
-          totalAmount: totalAmount,
+          totalAmount: totalAmount, // 👈 PaymentService akan baca ini nanti
         },
       });
 
-      // D. Simpan Schedule (Jadwal)
+      // D. Simpan Schedule
       await tx.bookingSchedule.create({
         data: {
           bookingId: newBooking.id,
@@ -141,10 +140,7 @@ export class BookingCreateService {
 
       // E. Simpan Lokasi
       await tx.bookingLokasi.create({
-        data: {
-          bookingId: newBooking.id,
-          lokasi: dto.lokasi,
-        },
+        data: { bookingId: newBooking.id, lokasi: dto.lokasi },
       });
 
       // F. Simpan Diskusi (Jika ada)
@@ -157,9 +153,10 @@ export class BookingCreateService {
         });
       }
 
-      // G. [BARU] Inisiasi Pembayaran DP
-      // Langsung buat tagihan DP agar user bisa bayar
-      await tx.pembayaran.create({
+      // ❌ [HAPUS BAGIAN INI] ❌
+      // G. Inisiasi Pembayaran DP
+      // Kita TIDAK BUTUH ini. Biarkan tabel pembayaran kosong dulu.
+      /* await tx.pembayaran.create({
         data: {
           bookingId: newBooking.id,
           tipe: 'DP',
@@ -167,9 +164,9 @@ export class BookingCreateService {
           status: 'pending',
         },
       });
+      */
 
-      // H. Update/Blokir Kalender Global (Opsional tapi recommended)
-      // Ini untuk tampilan kalender "sibuk" tanpa perlu query detail booking
+      // H. Blokir Kalender (Tetap Ada)
       await tx.kalender.create({
         data: {
           bookingId: newBooking.id,
@@ -179,27 +176,27 @@ export class BookingCreateService {
           startTime: dto.startTime,
           endTime: dto.endTime,
           isBooked: true,
-          deskripsi: `Lokasi: ${dto.lokasi}, dengan konsep : ${konsep ? konsep.judul : 'Tanpa Konsep'}`,
+          deskripsi: `Lokasi: ${dto.lokasi}`,
         },
       });
 
-      // I. Catat Log History
+      // I. Catat Log
       await tx.bookingLog.create({
         data: {
           bookingId: newBooking.id,
           newStatus: 'waiting_payment',
-          catatan: 'Booking created via Web',
+          catatan: 'Booking dibuat user, menunggu pembayaran DP',
         },
       });
 
-      // Return data lengkap agar frontend bisa langsung tampilkan page Success/Invoice
+      // Return data
       return await tx.booking.findUnique({
         where: { id: newBooking.id },
         include: {
           pricing: true,
           schedule: true,
-          pembayaran: true,
-          client: true, // Return data client juga
+          // pembayaran: true, // 👈 Ini nanti bakal return array kosong [], gak masalah
+          client: true,
         },
       });
     });

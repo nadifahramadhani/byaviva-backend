@@ -10,159 +10,163 @@ import { BookingStatus, PaymentStatus, PaymentType } from '@prisma/client';
 
 @Injectable()
 export class PaymentService {
+  private readonly DP_PERCENTAGE = 0.5; // Konfigurasi persentase DP di satu tempat
+
   constructor(private prisma: PrismaService) {}
 
-  // user upload bukti pembayaran
+  // =================================================================
+  // 1. PUBLIC METHODS (Core Features)
+  // =================================================================
+
+  // User Upload DP
   async createDPByUser(
     bookingId: number,
     buktiBayarUrl: string,
     userId: number,
   ) {
-    // 1. Ambil data Booking beserta Pricing-nya
-    const booking = await this.prisma.booking.findUnique({
-      where: { id: bookingId },
-      include: { pricing: true }, // 👈 Wajib include pricing
-    });
+    // Reuse Helper: Validasi data booking
+    const booking = await this.validateBookingAndPricing(bookingId);
 
-    // 2. Validasi Booking Ada & Pricing Ada
-    if (!booking) throw new NotFoundException('Booking tidak ditemukan');
-    if (!booking.pricing)
-      throw new BadRequestException('Data harga booking korup/hilang');
-
-    // 3. Security Check: Apakah user ini pemilik booking?
-    if (booking.userId !== userId) {
+    // Validasi User & Status
+    if (booking.userId !== userId)
       throw new BadRequestException('Anda tidak berhak membayar booking ini');
-    }
-
-    // 4. Validasi Status
     if (booking.status !== BookingStatus.waiting_payment) {
       throw new BadRequestException(
         'Booking ini tidak dalam status menunggu pembayaran DP',
       );
     }
 
-    // 5. HITUNG OTOMATIS (Logic Bisnis)
-    // DP adalah 50% dari totalAmount yang tercatat saat booking
-    const dpAmount = booking.pricing.totalAmount * 0.5;
+    const existingDP = await this.prisma.pembayaran.findFirst({
+      where: {
+        bookingId: bookingId,
+        tipe: PaymentType.DP, // Khusus cek tipe DP
+        status: {
+          in: [PaymentStatus.waiting_confirmation, PaymentStatus.paid], // Cek status aktif
+        },
+      },
+    });
 
-    // 6. Simpan ke Database
+    if (existingDP) {
+      if (existingDP.status === PaymentStatus.paid) {
+        throw new BadRequestException(
+          'DP sudah LUNAS. Tidak perlu upload lagi.',
+        );
+      }
+      if (existingDP.status === PaymentStatus.waiting_confirmation) {
+        throw new BadRequestException(
+          'Bukti DP Anda sedang diverifikasi Admin. Mohon tunggu.',
+        );
+      }
+    }
+
+    // Reuse Helper: Hitung nominal
+    const { dpAmount } = this.calculateBookingFinancials(booking);
+
     return this.prisma.pembayaran.create({
       data: {
-        bookingId: bookingId,
+        bookingId,
         tipe: PaymentType.DP,
-        jumlah: dpAmount, // 👈 Sistem yang tentukan, bukan User
-        buktiBayarUrl: buktiBayarUrl,
+        jumlah: dpAmount,
+        buktiBayarUrl,
         status: PaymentStatus.waiting_confirmation,
       },
     });
   }
 
-  //admin buat update pelunasan
+  // Admin Input Pelunasan
   async createPelunasanByAdmin(
     bookingId: number,
     buktiBayarUrl: string | null,
   ) {
-    // 1. Ambil Data Booking, Pricing, dan History Pembayaran yang SUDAH SAH (Paid)
-    const booking = await this.prisma.booking.findUnique({
-      where: { id: bookingId },
-      include: {
-        pricing: true,
-        pembayaran: {
-          where: { status: PaymentStatus.paid }, // Ambil hanya yang statusnya 'paid'
-        },
-      },
-    });
+    // Reuse Helper: Validasi data booking + history pembayaran
+    const booking = await this.validateBookingAndPricing(bookingId, true);
 
-    // 2. Validasi Dasar
-    if (!booking) throw new NotFoundException('Booking tidak ditemukan');
-    if (!booking.pricing)
-      throw new BadRequestException('Data pricing error/hilang');
+    // Reuse Helper: Hitung Sisa Tagihan
+    const { remainingAmount } = this.calculateBookingFinancials(booking);
 
-    // 3. HITUNG SISA TAGIHAN OTOMATIS
-    const totalTagihan = booking.pricing.totalAmount;
-
-    // Hitung total uang yang sudah masuk sebelumnya (misal DP 500rb)
-    const uangMasuk = booking.pembayaran.reduce(
-      (total, p) => total + p.jumlah,
-      0,
-    );
-
-    // Sisa yang harus dibayar sekarang
-    const sisaTagihan = totalTagihan - uangMasuk;
-
-    // Validasi: Kalau sisa tagihan <= 0, berarti sudah lunas dong?
-    if (sisaTagihan <= 0) {
-      throw new BadRequestException(
-        'Booking ini sudah LUNAS sepenuhnya. Tidak ada tagihan tersisa.',
-      );
+    if (remainingAmount <= 0) {
+      throw new BadRequestException('Booking ini sudah LUNAS sepenuhnya.');
     }
 
-    // 4. EKSEKUSI (Pakai Transaction biar aman)
     return this.prisma.$transaction(async (tx) => {
-      // A. Buat Record Pembayaran
-      // (Langsung Status PAID karena Admin yang input, Nominal ambil dari sisaTagihan)
+      // Create Payment
       const newPayment = await tx.pembayaran.create({
         data: {
-          bookingId: booking.id,
-          tipe: PaymentType.PELUNASAN, // Otomatis set Pelunasan
-          jumlah: sisaTagihan, // 👈 NOMINAL OTOMATIS (Auto-Calculate)
-          buktiBayarUrl: buktiBayarUrl, // Bisa ada url gambar, bisa null (kalo cash)
-          status: PaymentStatus.paid, // Langsung VERIFIED
+          bookingId,
+          tipe: PaymentType.PELUNASAN,
+          jumlah: remainingAmount, // Otomatis sesuai sisa
+          buktiBayarUrl,
+          status: PaymentStatus.paid, // Langsung Paid
           paidAt: new Date(),
         },
       });
 
-      // B. Update Status Booking jadi PAID (LUNAS)
-      await tx.booking.update({
-        where: { id: booking.id },
-        data: { status: BookingStatus.paid },
-      });
+      // Update Booking Status
+      await this.updateBookingStatus(tx, booking, BookingStatus.paid);
 
-      // C. Catat Log
-      await tx.bookingLog.create({
-        data: {
-          bookingId: booking.id,
-          oldStatus: booking.status,
-          newStatus: BookingStatus.paid,
-          catatan: buktiBayarUrl
-            ? 'Pelunasan diupload Admin (Bukti Transfer Terlampir)'
-            : 'Pelunasan Cash diterima Admin',
-        },
-      });
+      // Create Log
+      await this.createBookingLog(
+        tx,
+        booking,
+        BookingStatus.paid,
+        buktiBayarUrl
+          ? 'Pelunasan diupload Admin (Bukti Terlampir)'
+          : 'Pelunasan Cash diterima Admin',
+      );
 
       return newPayment;
     });
   }
 
-  //menampilkan jumlah pembayaran
-  async getPaymentDetails(bookingId: number) {
-    const booking = await this.prisma.booking.findUnique({
-      where: { id: bookingId },
-      include: {
-        pricing: true,
-        user: { select: { name: true, email: true } }, // Info user jika perlu
-      },
+  // Admin Verify Payment
+  async verifyPayment(paymentId: number, dto: VerifyPaymentDto) {
+    const payment = await this.prisma.pembayaran.findUnique({
+      where: { id: paymentId },
+      include: { booking: true },
     });
 
-    if (!booking) throw new NotFoundException('Booking tidak ditemukan');
-    if (!booking.pricing)
-      throw new NotFoundException(
-        'Pricing information not found for this booking',
-      );
+    if (!payment)
+      throw new NotFoundException('Data pembayaran tidak ditemukan');
 
-    // Pastikan statusnya benar (hanya tampilkan tagihan jika status waiting_payment)
-    // Jika status sudah 'dp_paid', frontend harusnya menampilkan "Sudah Lunas" bukan form upload
+    return this.prisma.$transaction(async (tx) => {
+      // 1. Update Status Pembayaran
+      const updatedPayment = await tx.pembayaran.update({
+        where: { id: paymentId },
+        data: {
+          status: dto.status,
+          paidAt: dto.status === PaymentStatus.paid ? new Date() : null,
+        },
+      });
 
-    const totalAmount = booking.pricing.totalAmount;
+      // 2. Update Status Booking (Hanya jika PAID)
+      if (dto.status === PaymentStatus.paid) {
+        const newBookingStatus = this.determineNewStatus(payment.tipe);
 
-    // LOGIC 50% DP
-    const dpAmount = totalAmount * 0.5;
+        if (newBookingStatus) {
+          await this.updateBookingStatus(tx, payment.booking, newBookingStatus);
 
-    // LOGIC DEADLINE (Misal: 1x24 jam dari waktu booking dibuat/di-acc admin)
-    // Asumsi: Kita pakai waktu saat Booking status berubah jadi waiting_payment (butuh history log sebenarnya),
-    // tapi untuk simpelnya kita pakai createdAt + 24 jam atau logic custom kamu.
+          await this.createBookingLog(
+            tx,
+            payment.booking,
+            newBookingStatus,
+            `Pembayaran ${payment.tipe} diverifikasi Admin.`,
+          );
+        }
+      }
+
+      return updatedPayment;
+    });
+  }
+
+  // Get Payment Details (Bill Info)
+  async getPaymentDetails(bookingId: number) {
+    const booking = await this.validateBookingAndPricing(bookingId, true);
+    const { totalAmount, dpAmount, remainingAmount } =
+      this.calculateBookingFinancials(booking);
+
+    // Logic Deadline (+1 Hari)
     const deadline = new Date(booking.createdAt);
-    deadline.setDate(deadline.getDate() + 1); // Tambah 1 hari
+    deadline.setDate(deadline.getDate() + 1);
 
     return {
       bookingId: booking.id,
@@ -170,8 +174,8 @@ export class PaymentService {
       status: booking.status,
       details: {
         totalTagihan: totalAmount,
-        dpHarusDibayar: dpAmount, // Ini angka yang tampil di "Pembayaran DP"
-        sisaPelunasan: totalAmount - dpAmount,
+        dpHarusDibayar: dpAmount,
+        sisaPelunasan: remainingAmount,
         deadlinePembayaran: deadline,
       },
       bankInfo: {
@@ -182,76 +186,96 @@ export class PaymentService {
     };
   }
 
-  // 2. Admin: Verifikasi Pembayaran
-  async verifyPayment(paymentId: number, dto: VerifyPaymentDto) {
-    const payment = await this.prisma.pembayaran.findUnique({
-      where: { id: paymentId },
-      include: { booking: true },
-    });
-
-    if (!payment)
-      throw new NotFoundException('Data pembayaran tidak ditemukan');
-
-    // Menggunakan Transaction agar update Pembayaran & Booking atomik (gagal satu, gagal semua)
-    return this.prisma.$transaction(async (tx) => {
-      // A. Update Status Pembayaran
-      const updatedPayment = await tx.pembayaran.update({
-        where: { id: paymentId },
-        data: {
-          status: dto.status,
-          paidAt: dto.status === PaymentStatus.paid ? new Date() : null,
-        },
-      });
-
-      // B. Logic Update Status Booking (HANYA Jika Admin klik "PAID")
-      if (dto.status === PaymentStatus.paid) {
-        let newBookingStatus: BookingStatus | undefined;
-
-        // Logic 1: Jika ini pembayaran DP
-        if (payment.tipe === PaymentType.DP) {
-          // Booking status berubah dari waiting_payment -> dp_paid
-          newBookingStatus = BookingStatus.dp_paid;
-        }
-        // Logic 2: Jika ini pembayaran PELUNASAN
-        else if (payment.tipe === PaymentType.PELUNASAN) {
-          // Booking status berubah dari waiting_final -> paid
-          newBookingStatus = BookingStatus.paid;
-        }
-
-        // Update Booking jika ada perubahan status
-        if (newBookingStatus) {
-          await tx.booking.update({
-            where: { id: payment.bookingId },
-            data: { status: newBookingStatus },
-          });
-
-          // Catat di BookingLog (Penting untuk history)
-          await tx.bookingLog.create({
-            data: {
-              bookingId: payment.bookingId,
-              oldStatus: payment.booking.status,
-              newStatus: newBookingStatus,
-              catatan: `Pembayaran ${payment.tipe} diverifikasi Admin. Nominal: ${payment.jumlah}`,
-            },
-          });
-        }
-      }
-
-      // C. Logic Jika Admin me-REJECT
-      if (dto.status === PaymentStatus.rejected) {
-        // Booking status tidak berubah, user harus upload ulang
-        // Bisa kirim notifikasi email disini
-      }
-
-      return updatedPayment;
-    });
-  }
-
-  // 3. Get History Pembayaran by Booking
   async findByBooking(bookingId: number) {
     return this.prisma.pembayaran.findMany({
       where: { bookingId },
       orderBy: { createdAt: 'desc' },
+    });
+  }
+
+  // =================================================================
+  // 2. PRIVATE HELPER METHODS (The Logic Center)
+  // =================================================================
+
+  /**
+   * Mengambil data booking, validasi exist, dan validasi pricing.
+   * @param includePayments Jika true, akan include history pembayaran (untuk hitung sisa)
+   */
+  private async validateBookingAndPricing(
+    bookingId: number,
+    includePayments = false,
+  ) {
+    const booking = await this.prisma.booking.findUnique({
+      where: { id: bookingId },
+      include: {
+        pricing: true,
+        user: { select: { name: true, email: true } },
+        pembayaran: includePayments
+          ? { where: { status: PaymentStatus.paid } }
+          : false,
+      },
+    });
+
+    if (!booking) throw new NotFoundException('Booking tidak ditemukan');
+    if (!booking.pricing)
+      throw new BadRequestException('Data harga booking tidak ditemukan');
+
+    return booking;
+  }
+
+  /**
+   * Menghitung semua variabel keuangan booking agar konsisten.
+   */
+  private calculateBookingFinancials(booking: any) {
+    const totalAmount = booking.pricing.totalAmount;
+    const dpAmount = totalAmount * this.DP_PERCENTAGE;
+
+    // Hitung yang sudah dibayar (hanya jika relation pembayaran di-load)
+    let paidAmount = 0;
+    if (booking.pembayaran && Array.isArray(booking.pembayaran)) {
+      paidAmount = booking.pembayaran.reduce((sum, p) => sum + p.jumlah, 0);
+    }
+
+    const remainingAmount = totalAmount - paidAmount;
+
+    return { totalAmount, dpAmount, paidAmount, remainingAmount };
+  }
+
+  /**
+   * Menentukan Status Booking Baru berdasarkan Tipe Pembayaran
+   */
+  private determineNewStatus(tipe: PaymentType): BookingStatus | null {
+    if (tipe === PaymentType.DP) return BookingStatus.dp_paid;
+    if (tipe === PaymentType.PELUNASAN) return BookingStatus.paid;
+    return null;
+  }
+
+  // Helper untuk update status booking via Transaction
+  private async updateBookingStatus(
+    tx: any,
+    booking: any,
+    newStatus: BookingStatus,
+  ) {
+    return tx.booking.update({
+      where: { id: booking.id },
+      data: { status: newStatus },
+    });
+  }
+
+  // Helper untuk catat log via Transaction
+  private async createBookingLog(
+    tx: any,
+    booking: any,
+    newStatus: BookingStatus,
+    catatan: string,
+  ) {
+    return tx.bookingLog.create({
+      data: {
+        bookingId: booking.id,
+        oldStatus: booking.status,
+        newStatus: newStatus,
+        catatan: catatan,
+      },
     });
   }
 }
