@@ -33,9 +33,9 @@ export class HistoryBookingService {
   async getChartPackages() {
     return await this.prisma.bookingPricing.groupBy({
       by: ['layananName'],
-      _count: { bookingId: true },
+      _count: { id: true },
       orderBy: {
-        _count: { bookingId: 'desc' }, // Urutkan dari yang terlaris
+        _count: { id: 'desc' }, // Urutkan dari yang terlaris
       },
     });
   }
@@ -74,45 +74,56 @@ export class HistoryBookingService {
   async getHistory(page: number = 1, limit: number = 10, search?: string) {
     const skip = (page - 1) * limit;
 
-    // Filter pencarian (Search Bar)
+    // 1. Tentukan Status yang dianggap "Riwayat" (History)
+    // Pastikan string ini sama persis dengan enum di database kamu
+    const historyStatuses = [
+      BookingStatus.completed,
+      BookingStatus.canceled,
+      BookingStatus.rejected,
+    ];
+
+    // 2. Bangun Filter Query
     const whereCondition: any = {
-      // Kita anggap "Riwayat" itu semua data, atau bisa difilter status tertentu
-      status: { in: ['finished', 'cancelled'] }, // Uncomment jika mau filter status
+      status: { in: historyStatuses }, // HANYA ambil 3 status ini
     };
 
+    // 3. Tambahkan Search Logic (Jika ada search)
     if (search) {
-      whereCondition.OR = [
-        { bookingNumber: { contains: search, mode: 'insensitive' } },
-        { client: { clientName: { contains: search, mode: 'insensitive' } } },
-      ];
+      whereCondition.AND = {
+        OR: [
+          { bookingNumber: { contains: search, mode: 'insensitive' } },
+          { client: { clientName: { contains: search, mode: 'insensitive' } } },
+        ],
+      };
     }
 
-    // Ambil Data + Relasi
-    const data = await this.prisma.booking.findMany({
-      where: whereCondition,
-      skip: skip,
-      take: Number(limit),
-      orderBy: { createdAt: 'desc' }, // Yang terbaru di atas
-      include: {
-        client: true, // Untuk kolom Nama
-        layanan: true, // Untuk kolom Paket
-        konsep: true, // Untuk kolom Konsep
-        pricing: true, // Untuk kolom Total Harga
-        // bookingLog: true, // Untuk history status (opsional)
-      },
-    });
-
-    // Hitung total data untuk Pagination (Halaman 1 dari 10)
-    const totalData = await this.prisma.booking.count({
-      where: whereCondition,
-    });
+    // 4. Ambil Data + Relasi
+    const [data, total] = await Promise.all([
+      this.prisma.booking.findMany({
+        where: whereCondition,
+        skip: skip,
+        take: Number(limit),
+        orderBy: { createdAt: 'desc' }, // Urutkan berdasarkan update terakhir (kapan status berubah jadi complete/cancel)
+        include: {
+          client: true, // Untuk kolom: Nama
+          layanan: true, // Untuk kolom: Paket
+          konsep: true, // Untuk kolom: Konsep
+          pricing: true, // Untuk kolom: Total
+          schedule: true, // Untuk kolom: Tanggal
+          folder: true, // PENTING: Untuk kolom 'Foto' (tombol Available perlu cek ini)
+        },
+      }),
+      this.prisma.booking.count({
+        where: whereCondition,
+      }),
+    ]);
 
     return {
       data,
       meta: {
-        total: totalData,
-        page,
-        lastPage: Math.ceil(totalData / limit),
+        total: total,
+        page: Number(page),
+        lastPage: Math.ceil(total / limit),
       },
     };
   }

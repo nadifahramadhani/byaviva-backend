@@ -57,7 +57,13 @@ export class BookingController {
     return this.readService.findAll();
   }
 
-  // --- DASHBOARD & STATISTIK (Ini yang tadi error, sekarang aman di atas) ---
+  @Get('upcooming')
+  @UseGuards(JwtAuthGuard, new RolesGuard(['admin']))
+  findUpcoming() {
+    return this.readService.findUpcoming();
+  }
+
+  // --- DASHBOARD & STATISTIK ---
 
   @Get('summary')
   @UseGuards(JwtAuthGuard, new RolesGuard(['admin']))
@@ -85,7 +91,7 @@ export class BookingController {
     return await this.historySevice.getChartStatus();
   }
 
-  @Get('chart-packages')
+  @Get('chart-package')
   @UseGuards(JwtAuthGuard, new RolesGuard(['admin']))
   async getChartPackages() {
     return await this.historySevice.getChartPackages();

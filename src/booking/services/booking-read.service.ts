@@ -5,6 +5,7 @@ import {
 } from '@nestjs/common';
 import { PrismaService } from '../../common/prisma.service';
 import { UserFromJwt } from '../../common/types/user-from-jwt';
+import { BookingStatus } from '@prisma/client';
 
 @Injectable()
 export class BookingReadService {
@@ -20,6 +21,45 @@ export class BookingReadService {
         pembayaran: true,
       },
       orderBy: { createdAt: 'asc' },
+    });
+  }
+
+  // --- GET UPCOMING BOOKINGS (Admin - Tab "Upcoming") ---
+  // Menampilkan booking dalam rentang 7 hari ke depan
+  async findUpcoming() {
+    const today = new Date();
+    // Set jam ke 00:00:00 agar booking hari ini tetap terambil walau jamnya sudah lewat
+    today.setHours(0, 0, 0, 0);
+
+    const nextWeek = new Date();
+    // Tambah 7 hari ke depan
+    nextWeek.setDate(today.getDate() + 7);
+    nextWeek.setHours(23, 59, 59, 999);
+
+    return this.prisma.booking.findMany({
+      where: {
+        schedule: {
+          // Asumsi nama kolom tanggal di tabel Schedule adalah 'tanggalBooking'
+          tanggalBooking: {
+            gte: today, // Lebih besar atau sama dengan hari ini
+            lte: nextWeek, // Lebih kecil atau sama dengan 7 hari lagi
+          },
+        },
+        // // Opsional: Filter status (misal hanya yang confirm/pending, bukan cancel)
+        // status: { not: 'cancelled' },
+      },
+      include: {
+        layanan: true,
+        client: true,
+        schedule: true,
+        pembayaran: true,
+        konsep: true, // Admin butuh lihat konsep buat persiapan
+      },
+      orderBy: {
+        schedule: {
+          tanggalBooking: 'asc', // PENTING: Urutkan dari tanggal shooting TERDEKAT (bukan createdAt)
+        },
+      },
     });
   }
 
@@ -81,81 +121,5 @@ export class BookingReadService {
     }
 
     return booking;
-  }
-
-  //RIWAYAT BOOKING
-  // --- BAGIAN 1: STATISTIK (UNTUK GRAFIK & KARTU ATAS) ---
-  async getDashboardStats() {
-    // 1. Hitung Total Pendapatan (Sum dari tabel Pricing)
-    const income = await this.prisma.bookingPricing.aggregate({
-      _sum: { totalAmount: true },
-      _avg: { totalAmount: true },
-    });
-
-    // 2. Hitung Status Booking (Untuk Pie Chart: Selesai vs Cancel vs Pending)
-    const statusGroup = await this.prisma.booking.groupBy({
-      by: ['status'],
-      _count: { id: true },
-    });
-
-    // 3. Hitung Booking Per Layanan/Paket (Untuk Bar Chart)
-    const packageGroup = await this.prisma.bookingPricing.groupBy({
-      by: ['layananName'],
-      _count: { bookingId: true },
-    });
-
-    return {
-      totalPendapatan: income._sum.totalAmount || 0,
-      rataRataPendapatan: Math.round(income._avg.totalAmount || 0),
-      statusBreakdown: statusGroup, // Data untuk Pie Chart
-      packageBreakdown: packageGroup, // Data untuk Bar Chart
-    };
-  }
-
-  // --- BAGIAN 2: TABLE RIWAYAT (BAGIAN BAWAH) ---
-  async getHistory(page: number = 1, limit: number = 10, search?: string) {
-    const skip = (page - 1) * limit;
-
-    // Filter pencarian (Search Bar)
-    const whereCondition: any = {
-      // Kita anggap "Riwayat" itu semua data, atau bisa difilter status tertentu
-      status: { in: ['finished', 'cancelled'] },
-    };
-
-    if (search) {
-      whereCondition.OR = [
-        { bookingNumber: { contains: search, mode: 'insensitive' } },
-        { client: { clientName: { contains: search, mode: 'insensitive' } } },
-      ];
-    }
-
-    // Ambil Data + Relasi
-    const data = await this.prisma.booking.findMany({
-      where: whereCondition,
-      skip: skip,
-      take: Number(limit),
-      orderBy: { createdAt: 'desc' }, // Yang terbaru di atas
-      include: {
-        client: true, // Untuk kolom Nama
-        layanan: true, // Untuk kolom Paket
-        konsep: true, // Untuk kolom Konsep
-        pricing: true, // Untuk kolom Total Harga
-        // bookingLog: true, // Untuk history status (opsional)
-      },
-    });
-
-    // Hitung total data untuk Pagination (Halaman 1 dari 10)
-    const totalData = await this.prisma.booking.count({
-      where: whereCondition,
-    });
-
-    return {
-      data,
-      meta: {
-        total: totalData,
-        page,
-        lastPage: Math.ceil(totalData / limit),
-      },
-    };
   }
 }
