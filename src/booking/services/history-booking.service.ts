@@ -1,5 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { PrismaService } from 'src/common/prisma.service';
+import { BookingStatus, Prisma } from '@prisma/client';
 
 @Injectable()
 export class HistoryBookingService {
@@ -71,7 +72,23 @@ export class HistoryBookingService {
   }
 
   // --- BAGIAN 2: TABLE RIWAYAT (BAGIAN BAWAH) ---
-  async getHistory(page: number = 1, limit: number = 10, search?: string) {
+  async getHistory(
+    page: number = 1,
+    limit: number = 10,
+    search?: string,
+  ): Promise<{
+    data: Prisma.BookingGetPayload<{
+      include: {
+        client: true;
+        layanan: true;
+        konsep: true;
+        pricing: true;
+        schedule: true;
+        folder: true;
+      };
+    }>[];
+    meta: { total: number; page: number; lastPage: number };
+  }> {
     const skip = (page - 1) * limit;
 
     // 1. Tentukan Status yang dianggap "Riwayat" (History)
@@ -112,7 +129,19 @@ export class HistoryBookingService {
           schedule: true, // Untuk kolom: Tanggal
           folder: true, // PENTING: Untuk kolom 'Foto' (tombol Available perlu cek ini)
         },
-      }),
+      }) as Promise<
+        Prisma.BookingGetPayload<{
+          include: {
+            client: true;
+            layanan: true;
+            konsep: true;
+            pricing: true;
+            schedule: true;
+            folder: true;
+          };
+        }>[]
+      >,
+
       this.prisma.booking.count({
         where: whereCondition,
       }),
