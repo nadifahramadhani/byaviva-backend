@@ -10,24 +10,22 @@ import { BookingStatus, PaymentStatus, PaymentType } from '@prisma/client';
 
 @Injectable()
 export class PaymentService {
-  private readonly DP_PERCENTAGE = 0.5; // Konfigurasi persentase DP di satu tempat
+  private readonly DP_PERCENTAGE = 0.5;
 
   constructor(private prisma: PrismaService) {}
 
   // =================================================================
-  // 1. PUBLIC METHODS (Core Features)
+  // 1. PUBLIC METHODS
   // =================================================================
 
-  // User Upload DP
+  // ... (createDPByUser TETAP SAMA) ...
   async createDPByUser(
     bookingId: number,
     buktiBayarUrl: string,
     userId: number,
   ) {
-    // Reuse Helper: Validasi data booking
     const booking = await this.validateBookingAndPricing(bookingId);
 
-    // Validasi User & Status
     if (booking.userId !== userId)
       throw new BadRequestException('Anda tidak berhak membayar booking ini');
     if (booking.status !== BookingStatus.waiting_payment) {
@@ -39,9 +37,9 @@ export class PaymentService {
     const existingDP = await this.prisma.pembayaran.findFirst({
       where: {
         bookingId: bookingId,
-        tipe: PaymentType.DP, // Khusus cek tipe DP
+        tipe: PaymentType.DP,
         status: {
-          in: [PaymentStatus.waiting_confirmation, PaymentStatus.paid], // Cek status aktif
+          in: [PaymentStatus.waiting_confirmation, PaymentStatus.paid],
         },
       },
     });
@@ -54,12 +52,11 @@ export class PaymentService {
       }
       if (existingDP.status === PaymentStatus.waiting_confirmation) {
         throw new BadRequestException(
-          'Bukti DP Anda sedang diverifikasi Admin. Mohon tunggu.',
+          'Bukti DP Anda sedang diverifikasi Admin.',
         );
       }
     }
 
-    // Reuse Helper: Hitung nominal
     const { dpAmount } = this.calculateBookingFinancials(booking);
 
     return this.prisma.pembayaran.create({
@@ -73,15 +70,12 @@ export class PaymentService {
     });
   }
 
-  // Admin Input Pelunasan
+  // ... (createPelunasanByAdmin TETAP SAMA) ...
   async createPelunasanByAdmin(
     bookingId: number,
     buktiBayarUrl: string | null,
   ) {
-    // Reuse Helper: Validasi data booking + history pembayaran
     const booking = await this.validateBookingAndPricing(bookingId, true);
-
-    // Reuse Helper: Hitung Sisa Tagihan
     const { remainingAmount } = this.calculateBookingFinancials(booking);
 
     if (remainingAmount <= 0) {
@@ -89,22 +83,23 @@ export class PaymentService {
     }
 
     return this.prisma.$transaction(async (tx) => {
-      // Create Payment
       const newPayment = await tx.pembayaran.create({
         data: {
           bookingId,
           tipe: PaymentType.PELUNASAN,
-          jumlah: remainingAmount, // Otomatis sesuai sisa
+          jumlah: remainingAmount,
           buktiBayarUrl,
-          status: PaymentStatus.paid, // Langsung Paid
+          status: PaymentStatus.paid,
           paidAt: new Date(),
         },
       });
 
-      // Update Booking Status
+      // Update Booking jadi PAID
       await this.updateBookingStatus(tx, booking, BookingStatus.paid);
 
-      // Create Log
+      // Cek Folder (Siapa tau loncat status langsung lunas, folder harus tetap ada)
+      await this.ensureFolderExists(tx, booking.id, booking);
+
       await this.createBookingLog(
         tx,
         booking,
@@ -118,18 +113,23 @@ export class PaymentService {
     });
   }
 
-  // Admin Verify Payment
+  // 👇 [BAGIAN PENTING YANG DIUBAH]
   async verifyPayment(paymentId: number, dto: VerifyPaymentDto) {
+    // 1. Ambil data pembayaran BESERTA Booking & Client (Penting untuk nama folder)
     const payment = await this.prisma.pembayaran.findUnique({
       where: { id: paymentId },
-      include: { booking: true },
+      include: {
+        booking: {
+          include: { client: true }, // Load client agar nama folder benar
+        },
+      },
     });
 
     if (!payment)
       throw new NotFoundException('Data pembayaran tidak ditemukan');
 
     return this.prisma.$transaction(async (tx) => {
-      // 1. Update Status Pembayaran
+      // 2. Update Status Pembayaran
       const updatedPayment = await tx.pembayaran.update({
         where: { id: paymentId },
         data: {
@@ -138,13 +138,24 @@ export class PaymentService {
         },
       });
 
-      // 2. Update Status Booking (Hanya jika PAID)
+      // 3. Update Status Booking (Hanya jika PAID)
       if (dto.status === PaymentStatus.paid) {
         const newBookingStatus = this.determineNewStatus(payment.tipe);
 
         if (newBookingStatus) {
+          // Update Status di Database
           await this.updateBookingStatus(tx, payment.booking, newBookingStatus);
 
+          // 🔥 LOGIKA OTOMATIS BUAT FOLDER DIPANGGIL DISINI 🔥
+          if (newBookingStatus === BookingStatus.dp_paid) {
+            await this.ensureFolderExists(
+              tx,
+              payment.bookingId,
+              payment.booking,
+            );
+          }
+
+          // Catat Log
           await this.createBookingLog(
             tx,
             payment.booking,
@@ -158,13 +169,12 @@ export class PaymentService {
     });
   }
 
-  // Get Payment Details (Bill Info)
+  // ... (getPaymentDetails & findByBooking TETAP SAMA) ...
   async getPaymentDetails(bookingId: number) {
     const booking = await this.validateBookingAndPricing(bookingId, true);
     const { totalAmount, dpAmount, remainingAmount } =
       this.calculateBookingFinancials(booking);
 
-    // Logic Deadline (+1 Hari)
     const deadline = new Date(booking.createdAt);
     deadline.setDate(deadline.getDate() + 1);
 
@@ -194,13 +204,49 @@ export class PaymentService {
   }
 
   // =================================================================
-  // 2. PRIVATE HELPER METHODS (The Logic Center)
+  // 2. PRIVATE HELPER METHODS
   // =================================================================
 
-  /**
-   * Mengambil data booking, validasi exist, dan validasi pricing.
-   * @param includePayments Jika true, akan include history pembayaran (untuk hitung sisa)
-   */
+  // 👇 [HELPER BARU] Logika Pembuatan Folder (Sama dengan BookingUpdateService)
+  private async ensureFolderExists(
+    tx: any,
+    bookingId: number,
+    bookingData: any,
+  ) {
+    // Cek apakah folder sudah ada
+    const existingFolder = await tx.folder.findUnique({
+      where: { bookingId: bookingId },
+    });
+
+    if (!existingFolder) {
+      // Format Nama: "NO_BOOKING - NAMA_CLIENT"
+      const clientName = bookingData.client?.clientName ?? 'Client';
+      const folderName = `${bookingData.bookingNumber} - ${clientName}`;
+
+      // Dummy Path (Nanti diganti API Google Drive)
+      const dummyPath = `https://drive.google.com/drive/folders/AUTO-${bookingData.bookingNumber}`;
+
+      // Simpan ke Tabel Folder
+      await tx.folder.create({
+        data: {
+          bookingId: bookingId,
+          nama: folderName,
+          path: dummyPath,
+        },
+      });
+
+      // Log Khusus Sistem
+      await tx.bookingLog.create({
+        data: {
+          bookingId: bookingId,
+          oldStatus: bookingData.status, // Status sebelum update
+          newStatus: BookingStatus.dp_paid, // Status target
+          catatan: `System: Folder penyimpanan otomatis dibuat (${folderName}) via Payment Service`,
+        },
+      });
+    }
+  }
+
   private async validateBookingAndPricing(
     bookingId: number,
     includePayments = false,
@@ -210,6 +256,7 @@ export class PaymentService {
       include: {
         pricing: true,
         user: { select: { name: true, email: true } },
+        client: true, // Pastikan client ke-load juga disini untuk pelunasan
         pembayaran: includePayments
           ? { where: { status: PaymentStatus.paid } }
           : false,
@@ -223,14 +270,10 @@ export class PaymentService {
     return booking;
   }
 
-  /**
-   * Menghitung semua variabel keuangan booking agar konsisten.
-   */
   private calculateBookingFinancials(booking: any) {
     const totalAmount = booking.pricing.totalAmount;
     const dpAmount = totalAmount * this.DP_PERCENTAGE;
 
-    // Hitung yang sudah dibayar (hanya jika relation pembayaran di-load)
     let paidAmount = 0;
     if (booking.pembayaran && Array.isArray(booking.pembayaran)) {
       paidAmount = booking.pembayaran.reduce((sum, p) => sum + p.jumlah, 0);
@@ -241,16 +284,12 @@ export class PaymentService {
     return { totalAmount, dpAmount, paidAmount, remainingAmount };
   }
 
-  /**
-   * Menentukan Status Booking Baru berdasarkan Tipe Pembayaran
-   */
   private determineNewStatus(tipe: PaymentType): BookingStatus | null {
     if (tipe === PaymentType.DP) return BookingStatus.dp_paid;
     if (tipe === PaymentType.PELUNASAN) return BookingStatus.paid;
     return null;
   }
 
-  // Helper untuk update status booking via Transaction
   private async updateBookingStatus(
     tx: any,
     booking: any,
@@ -262,7 +301,6 @@ export class PaymentService {
     });
   }
 
-  // Helper untuk catat log via Transaction
   private async createBookingLog(
     tx: any,
     booking: any,

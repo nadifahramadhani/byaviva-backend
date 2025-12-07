@@ -9,6 +9,7 @@ import { KonsepModule } from './konsep/konsep.module';
 import { BookingModule } from './booking/booking.module';
 import { PaymentModule } from './pembayaran/payment.module';
 import { RescheduleModule } from './reschedule/reschedule.module';
+import { ScheduleModule } from './schedule/schedule.module';
 
 @Module({
   imports: [
@@ -22,6 +23,7 @@ import { RescheduleModule } from './reschedule/reschedule.module';
     BookingModule,
     PaymentModule,
     RescheduleModule,
+    ScheduleModule,
   ],
 })
 export class AppModule {}
