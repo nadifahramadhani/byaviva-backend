@@ -213,35 +213,51 @@ export class PaymentService {
     bookingId: number,
     bookingData: any,
   ) {
-    // Cek apakah folder sudah ada
+    // 1. Cek Root Folder
     const existingFolder = await tx.folder.findUnique({
       where: { bookingId: bookingId },
     });
 
     if (!existingFolder) {
-      // Format Nama: "NO_BOOKING - NAMA_CLIENT"
+      // A. Buat Folder UTAMA (Root)
       const clientName = bookingData.client?.clientName ?? 'Client';
-      const folderName = `${bookingData.bookingNumber} - ${clientName}`;
+      const rootFolderName = `${bookingData.bookingNumber} - ${clientName}`;
+      const rootPath = `https://drive.google.com/drive/folders/ROOT-${bookingData.bookingNumber}`; // Link Folder Induk
 
-      // Dummy Path (Nanti diganti API Google Drive)
-      const dummyPath = `https://drive.google.com/drive/folders/AUTO-${bookingData.bookingNumber}`;
-
-      // Simpan ke Tabel Folder
-      await tx.folder.create({
+      const rootFolder = await tx.folder.create({
         data: {
-          bookingId: bookingId,
-          nama: folderName,
-          path: dummyPath,
+          bookingId: bookingId, // Link ke Booking
+          nama: rootFolderName,
+          path: rootPath,
         },
       });
 
-      // Log Khusus Sistem
+      // B. Buat Sub-Folder Standar (Otomatis)
+      // Misalnya kita mau ada folder: "Mentahan" dan "Edited"
+      const subFolders = [
+        { name: '01 - Mentahan (RAW)', suffix: 'RAW' },
+        { name: '02 - Edited (Final)', suffix: 'FINAL' },
+        { name: '03 - Web Size', suffix: 'WEB' },
+      ];
+
+      for (const sub of subFolders) {
+        await tx.folder.create({
+          data: {
+            bookingId: null, // Subfolder tidak perlu direct link ke booking (opsional)
+            parentId: rootFolder.id, // 🔥 INI KUNCINYA (Masuk ke dalam Root)
+            nama: sub.name,
+            path: `${rootPath}/${sub.suffix}`, // Simulasi path GDrive subfolder
+          },
+        });
+      }
+
+      // Catat Log
       await tx.bookingLog.create({
         data: {
           bookingId: bookingId,
-          oldStatus: bookingData.status, // Status sebelum update
-          newStatus: BookingStatus.dp_paid, // Status target
-          catatan: `System: Folder penyimpanan otomatis dibuat (${folderName}) via Payment Service`,
+          oldStatus: bookingData.status,
+          newStatus: BookingStatus.dp_paid,
+          catatan: `System: Struktur Folder (Root + Subfolders) berhasil dibuat.`,
         },
       });
     }

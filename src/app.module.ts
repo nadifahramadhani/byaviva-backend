@@ -10,6 +10,8 @@ import { BookingModule } from './booking/booking.module';
 import { PaymentModule } from './pembayaran/payment.module';
 import { RescheduleModule } from './reschedule/reschedule.module';
 import { ScheduleModule } from './schedule/schedule.module';
+import { FolderModule } from './folder/folder.module';
+import { HasilFotoModule } from './hasil-foto/hasil-foto.module';
 
 @Module({
   imports: [
@@ -24,6 +26,8 @@ import { ScheduleModule } from './schedule/schedule.module';
     PaymentModule,
     RescheduleModule,
     ScheduleModule,
+    FolderModule,
+    HasilFotoModule,
   ],
 })
 export class AppModule {}

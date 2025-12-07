@@ -216,13 +216,23 @@ model Kalender {
 
 // --- MODELS LAIN (TETAP SAMA) ---
 model Folder {
-  id          Int       @id @default(autoincrement())
-  bookingId   Int       @unique
-  nama        String
-  path        String
-  createdAt   DateTime  @default(now()) @map("created_at")
-  booking     Booking   @relation(fields: [bookingId], references: [id])
-  hasilFoto   HasilFoto[]
+  id        Int      @id @default(autoincrement())
+  
+  // Relasi ke Booking (Hanya diisi jika ini adalah FOLDER UTAMA / ROOT)
+  bookingId Int?     @unique 
+  booking   Booking? @relation(fields: [bookingId], references: [id])
+
+  nama      String
+  path      String   // Link Gdrive folder ini
+  
+  // --- LOGIKA FOLDER DALAM FOLDER ---
+  parentId  Int?     // ID Folder bapaknya (jika null, berarti dia folder utama)
+  parent    Folder?  @relation("FolderHierarchy", fields: [parentId], references: [id])
+  children  Folder[] @relation("FolderHierarchy") // Sub-folder didalamnya
+
+  hasilFoto HasilFoto[]
+  
+  createdAt DateTime @default(now()) @map("created_at")
 }
 
 model BookingLog {
