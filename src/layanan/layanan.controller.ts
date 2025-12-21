@@ -22,35 +22,29 @@ import { JwtAuthGuard } from 'src/common/guards/jwt-auth.guard';
 export class LayananController {
   constructor(private readonly layananService: LayananService) {}
 
-  // GET public
+  // 1. GET Public (All Active)
   @Get('')
   findAll() {
     return this.layananService.findAll();
   }
 
-  // GET by id public
-  @Get(':id')
-  findOne(@Param('id', ParseIntPipe) id: number) {
-    return this.layananService.findOne(id);
-  }
-
-  // GET Admin Only (Menampilkan SEMUA termasuk yang non-aktif/deleted)
-  // Endpoint ini memanfaatkan function findAllAdmin yang sudah kita buat di Service
+  // 2. GET Admin All (Harus DIATAS :id)
   @Get('/admin/all')
   @UseGuards(JwtAuthGuard, new RolesGuard(['admin']))
   findAllAdmin() {
     return this.layananService.findAllAdmin();
   }
 
-  // CREATE admin only
+  // 3. CREATE (Admin Only)
   @Post('/create')
   @UseGuards(JwtAuthGuard, new RolesGuard(['admin']))
   @HttpCode(HttpStatus.CREATED)
   async create(@Body() dto: CreateLayananDto) {
+    // dto sekarang wajib membawa 'konsepId'
     return this.layananService.create(dto);
   }
 
-  // UPDATE admin only
+  // 4. UPDATE (Admin Only)
   @Put('/update/:id')
   @UseGuards(JwtAuthGuard, new RolesGuard(['admin']))
   @HttpCode(HttpStatus.OK)
@@ -61,12 +55,18 @@ export class LayananController {
     return this.layananService.update(id, dto);
   }
 
-  // DELETE admin only
+  // 5. DELETE (Admin Only - Soft Delete)
   @Delete('/delete/:id')
   @UseGuards(JwtAuthGuard, new RolesGuard(['admin']))
   @HttpCode(HttpStatus.OK)
   async delete(@Param('id', ParseIntPipe) id: number) {
     await this.layananService.delete(id);
-    return { success: true, message: 'Layanan berhasil dihapus' };
+    return { success: true, message: 'Layanan berhasil dihapus (Soft Delete)' };
+  }
+
+  // 6. GET Detail Public (Dynamic ID - Taruh paling bawah)
+  @Get(':id')
+  findOne(@Param('id', ParseIntPipe) id: number) {
+    return this.layananService.findOne(id);
   }
 }

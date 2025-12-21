@@ -1,0 +1,2 @@
+-- AlterTable
+ALTER TABLE `kalender` MODIFY `category` ENUM('BOOKING', 'PERSONAL', 'WORK', 'BLOCK', 'DISKUSI') NOT NULL DEFAULT 'BOOKING';

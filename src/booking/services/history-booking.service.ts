@@ -1,5 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { PrismaService } from 'src/common/prisma.service';
+import { UserFromJwt } from 'src/common/types/user-from-jwt';
 import { BookingStatus, Prisma } from '@prisma/client';
 
 @Injectable()
@@ -76,35 +77,29 @@ export class HistoryBookingService {
     page: number = 1,
     limit: number = 10,
     search?: string,
-  ): Promise<{
-    data: Prisma.BookingGetPayload<{
-      include: {
-        client: true;
-        layanan: true;
-        konsep: true;
-        pricing: true;
-        schedule: true;
-        folder: true;
-      };
-    }>[];
-    meta: { total: number; page: number; lastPage: number };
-  }> {
+    user?: UserFromJwt,
+  ) {
     const skip = (page - 1) * limit;
 
-    // 1. Tentukan Status yang dianggap "Riwayat" (History)
-    // Pastikan string ini sama persis dengan enum di database kamu
+    // 1. Tentukan Status "Riwayat"
     const historyStatuses = [
       BookingStatus.completed,
       BookingStatus.canceled,
       BookingStatus.rejected,
     ];
 
-    // 2. Bangun Filter Query
+    // 2. Filter Dasar (Status)
     const whereCondition: any = {
-      status: { in: historyStatuses }, // HANYA ambil 3 status ini
+      status: { in: historyStatuses },
     };
 
-    // 3. Tambahkan Search Logic (Jika ada search)
+    // 3. Hak Akses (User vs Admin)
+    // Jika User biasa -> Filter punya dia sendiri
+    if (user && user.role !== 'admin') {
+      whereCondition.userId = user.id;
+    }
+
+    // 4. Logic Search
     if (search) {
       whereCondition.AND = {
         OR: [
@@ -114,44 +109,30 @@ export class HistoryBookingService {
       };
     }
 
-    // 4. Ambil Data + Relasi
+    // 5. Eksekusi Query
     const [data, total] = await Promise.all([
       this.prisma.booking.findMany({
         where: whereCondition,
-        skip: skip,
-        take: Number(limit),
-        orderBy: { createdAt: 'desc' }, // Urutkan berdasarkan update terakhir (kapan status berubah jadi complete/cancel)
+        skip,
+        take: limit,
+        orderBy: { createdAt: 'desc' },
         include: {
-          client: true, // Untuk kolom: Nama
-          layanan: true, // Untuk kolom: Paket
-          konsep: true, // Untuk kolom: Konsep
-          pricing: true, // Untuk kolom: Total
-          schedule: true, // Untuk kolom: Tanggal
-          folder: true, // PENTING: Untuk kolom 'Foto' (tombol Available perlu cek ini)
+          client: true,
+          layanan: true,
+          konsep: true,
+          pricing: true,
+          schedule: true,
+          folder: true,
         },
-      }) as Promise<
-        Prisma.BookingGetPayload<{
-          include: {
-            client: true;
-            layanan: true;
-            konsep: true;
-            pricing: true;
-            schedule: true;
-            folder: true;
-          };
-        }>[]
-      >,
-
-      this.prisma.booking.count({
-        where: whereCondition,
       }),
+      this.prisma.booking.count({ where: whereCondition }),
     ]);
 
     return {
       data,
       meta: {
-        total: total,
-        page: Number(page),
+        total,
+        page,
         lastPage: Math.ceil(total / limit),
       },
     };

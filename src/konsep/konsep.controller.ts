@@ -22,21 +22,20 @@ import { JwtAuthGuard } from 'src/common/guards/jwt-auth.guard';
 export class KonsepController {
   constructor(private readonly konsepService: KonsepService) {}
 
-  // GET public (Hanya menampilkan yang Active)
+  // GET public
   @Get('')
   findAll() {
     return this.konsepService.findAll();
   }
 
-  // GET Admin Only (Menampilkan SEMUA termasuk yang non-aktif/deleted)
-  // Endpoint ini memanfaatkan function findAllAdmin yang sudah kita buat di Service
+  // GET Admin Only
   @Get('/admin/all')
   @UseGuards(JwtAuthGuard, new RolesGuard(['admin']))
   findAllAdmin() {
     return this.konsepService.findAllAdmin();
   }
 
-  // GET by id public
+  // GET by id public (Sekarang return data Konsep + Array Layanans)
   @Get(':id')
   findOne(@Param('id', ParseIntPipe) id: number) {
     return this.konsepService.findOne(id);

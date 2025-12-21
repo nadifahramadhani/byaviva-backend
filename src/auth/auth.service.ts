@@ -127,6 +127,42 @@ export class AuthService {
     };
   }
 
+  async validateGoogleUser(googleUser: any) {
+    const { email, firstName, lastName, picture, accessToken } = googleUser;
+
+    let user = await this.prisma.user.findUnique({
+      where: { email },
+    });
+
+    if (!user) {
+      user = await this.prisma.user.create({
+        data: {
+          name: `${firstName} ${lastName}`,
+          email,
+          provider: 'google',
+          providerId: accessToken, // or some unique ID from Google
+          role: 'user',
+        },
+      });
+    }
+
+    return user;
+  }
+
+  async generateToken(user: any) {
+    const payload = {
+      sub: user.id,
+      email: user.email,
+      role: user.role,
+    };
+
+    const token = this.jwtService.sign(payload);
+
+    return {
+      access_token: token,
+    };
+  }
+
   logout() {
     return { message: 'Logged out successfully' };
   }

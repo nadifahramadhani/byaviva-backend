@@ -3,7 +3,7 @@ import {
   NotFoundException,
   BadRequestException,
 } from '@nestjs/common';
-import { PrismaService } from 'src/common/prisma.service'; // Sesuaikan path ini jika perlu
+import { PrismaService } from 'src/common/prisma.service';
 import { CreateLayananDto } from './dto/create-layanan.dto';
 import { UpdateLayananDto } from './dto/update-layanan.dto';
 import { Layanan } from '@prisma/client';
@@ -13,46 +13,74 @@ export class LayananService {
   constructor(private prisma: PrismaService) {}
 
   async create(dto: CreateLayananDto): Promise<Layanan> {
-    // REVISI: Cek apakah nama layanan sudah ada (Duplikasi Nama),
-    // bukan cek apakah tabel ada isinya.
-    const existing = await this.prisma.layanan.findFirst({
-      where: {
-        nama: dto.nama, // Cek spesifik nama
-      },
+    // 1. Cek Duplikasi Nama Layanan
+    const existingName = await this.prisma.layanan.findFirst({
+      where: { nama: dto.nama },
     });
 
-    if (existing) {
+    if (existingName) {
       throw new BadRequestException(
         `Layanan dengan nama "${dto.nama}" sudah ada`,
       );
     }
 
+    // 2. [BARU] Cek apakah Konsep ID valid/ada di database
+    // Pastikan dto.konsepId dikirim dari FE/Postman
+    const konsepExists = await this.prisma.konsep.findUnique({
+      where: { id: dto.konsepId },
+    });
+
+    if (!konsepExists) {
+      throw new NotFoundException(
+        `Konsep dengan ID ${dto.konsepId} tidak ditemukan. Pastikan membuat Layanan di bawah Konsep yang benar.`,
+      );
+    }
+
+    // 3. Create Data
     return this.prisma.layanan.create({
       data: {
         ...dto,
-        // isActive defaultnya true dari database/DTO, jadi aman
+        // konsepId otomatis masuk dari ...dto jika nama fieldnya sama
+      },
+      include: {
+        konsep: true, // Opsional: Langsung return data dengan info konsepnya
       },
     });
   }
 
-  // Method untuk Public / User (Hanya tampilkan yang Aktif)
+  // Method untuk Public / User
   async findAll() {
     return this.prisma.layanan.findMany({
       where: {
-        isActive: true, // <--- FILTER PENTING: Hanya ambil yang aktif
+        isActive: true, // Hanya yang aktif
+      },
+      include: {
+        konsep: true, // [BARU] Tampilkan data Konsep Induknya supaya rapi
+      },
+      orderBy: {
+        id: 'asc',
       },
     });
   }
 
-  // OPSIONAL: Method Khusus Admin Dashboard (Tampilkan Semua termasuk yang dihapus/hidden)
-  // Bisa kamu pakai di controller khusus admin nanti
+  // Method Khusus Admin Dashboard
   async findAllAdmin() {
-    return this.prisma.layanan.findMany({});
+    return this.prisma.layanan.findMany({
+      include: {
+        konsep: true, // [BARU] Admin juga butuh lihat ini layanan milik konsep siapa
+      },
+      orderBy: {
+        id: 'asc',
+      },
+    });
   }
 
   async findOne(id: number) {
     const layanan = await this.prisma.layanan.findUnique({
       where: { id },
+      include: {
+        konsep: true, // [BARU] Detail layanan harus memuat info konsepnya
+      },
     });
 
     if (!layanan) {
@@ -65,21 +93,26 @@ export class LayananService {
   async update(id: number, dto: UpdateLayananDto) {
     await this.findOne(id); // Pastikan data ada
 
+    // Opsional: Jika user ingin mengubah konsepId saat update,
+    // kamu bisa tambahkan validasi konsepExists lagi di sini.
+
     return this.prisma.layanan.update({
       where: { id },
       data: dto,
+      include: {
+        konsep: true,
+      },
     });
   }
 
-  // REVISI BESAR: SOFT DELETE
+  // Soft Delete
   async delete(id: number) {
-    await this.findOne(id); // Pastikan data ada
+    await this.findOne(id);
 
-    // JANGAN GUNAKAN .delete(), TAPI GUNAKAN .update()
     return this.prisma.layanan.update({
       where: { id },
       data: {
-        isActive: false, // Sembunyikan paket, jangan hapus datanya
+        isActive: false,
       },
     });
   }

@@ -36,11 +36,38 @@ export class BookingController {
   // 1. BUAT BOOKING BARU
   @Post()
   @UseGuards(JwtAuthGuard, new RolesGuard(['user', 'admin']))
-  create(
+  async create(
     @GetUser() user: UserFromJwt,
     @Body() createBookingDto: CreateBookingDto,
   ) {
-    return this.createService.create(user.id, createBookingDto);
+    try {
+      console.log('================= MULAI DEBUG BOOKING =================');
+      console.log('1. User yang request:', user);
+      console.log(
+        '2. Data dari Frontend:',
+        JSON.stringify(createBookingDto, null, 2),
+      );
+
+      if (!user || !user.id) {
+        throw new Error('FATAL: User ID tidak terdeteksi dari Token!');
+      }
+
+      console.log('3. Mengirim data ke Service...');
+      const result = await this.createService.create(user.id, createBookingDto);
+
+      console.log('4. SUKSES! Hasil:', result);
+      console.log('================= SELESAI DEBUG =================');
+
+      return result;
+    } catch (error) {
+      console.error('!!!!!!!!!!!!!!!!!! TERJADI ERROR !!!!!!!!!!!!!!!!!!');
+      console.error('Pesan Error:', error.message);
+      console.error('Stack Trace:', error.stack);
+      console.error('!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!');
+
+      // Lempar error agar Frontend tahu (tapi server tidak crash total)
+      throw error;
+    }
   }
 
   // 2. LIHAT HISTORY SAYA
@@ -72,16 +99,18 @@ export class BookingController {
   }
 
   @Get('history')
-  @UseGuards(JwtAuthGuard, new RolesGuard(['admin']))
+  @UseGuards(JwtAuthGuard, new RolesGuard(['admin', 'user']))
   async getHistory(
     @Query('page') page: number,
     @Query('limit') limit: number,
     @Query('search') search: string,
+    @GetUser() user: UserFromJwt, // 2. Tangkap data user dari Token
   ) {
     return await this.historySevice.getHistory(
       page ? Number(page) : 1,
       limit ? Number(limit) : 10,
       search,
+      user, // 3. Kirim data user ke Service
     );
   }
 

@@ -47,6 +47,7 @@ enum EventCategory {
   PERSONAL
   WORK
   BLOCK
+  DISKUSI
 }
 
 // --- USERS ---
@@ -66,27 +67,38 @@ model User {
 
 // --- MASTER DATA: LAYANAN (PACKAGE) ---
 // Ini untuk data seperti "Basic Package", "Premium Package" di UI
-model Layanan {
-  id          Int      @id @default(autoincrement())
-  nama        String   // "Basic Package"
-  kategori    String   // "Prewedding", "Engagement" (Dropdown UI)
-  harga       Int      // Harga Dasar Paket
-  deskripsi   String   @db.Text // List fitur (bisa simpan sbg JSON string atau text biasa)
-  isActive    Boolean  @default(true) // Agar admin bisa sembunyikan paket lama
-  
-  bookings    Booking[]
+// --- MASTER DATA: KONSEP (PARENT / KATEGORI) ---
+// Konsep adalah "Wadah"-nya. Contoh: "Intimate Rustic", "Modern Indoor"
+model Konsep {
+  id        Int      @id @default(autoincrement())
+  kode      String   @unique
+  judul     String   // Contoh: "Intimate Rustic"
+  deskripsi String?  @db.Text
+  fotoUrl   String   @map("foto_url") // Thumbnail Konsep
+  isActive  Boolean  @default(true)
+
+  // RELASI: Satu konsep punya banyak layanan (paket)
+  layanans  Layanan[]
+
+  // Relasi ke Booking (Opsional, tapi bagus disimpan untuk history)
+  bookings  Booking[]
 }
 
-// --- MASTER DATA: KONSEP (CONCEPT) ---
-// Ini TAMBAHAN BARU sesuai UI "Shoot Concept" (Modern Aesthetic, Rustic, dll)
-model Konsep {
+// --- MASTER DATA: LAYANAN (CHILD / ISI PAKET) ---
+// Layanan adalah item didalam konsep. Contoh: "Paket Foto Rustic A", "Dekor Rustic"
+model Layanan {
   id          Int      @id @default(autoincrement())
-  judul       String   // "Modern Aesthetic", "Rustic Garden"
-  kategori    String   // "Indoor", "Outdoor"
-  harga       Int      // Rp 1.500.000
-  deskripsi   String?  @db.Text
-  fotoUrl     String   @map("foto_url") // Gambar thumbnail konsep
+  kode        String   @unique
+  nama        String   // Contoh: "Rustic Gold Package"
+  // HAPUS kolom 'kategori' string manual, karena sekarang kategori = nama konsep
+
+  harga       Int      // Harga spesifik paket ini
+  deskripsi   String   @db.Text
   isActive    Boolean  @default(true)
+
+  // FOREIGN KEY: Menempel ke Konsep
+  konsepId    Int      @map("konsep_id")
+  konsep      Konsep   @relation(fields: [konsepId], references: [id])
 
   bookings    Booking[]
 }

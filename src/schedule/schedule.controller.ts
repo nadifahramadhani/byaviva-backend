@@ -15,6 +15,7 @@ import { CreateScheduleDto } from './dto/create-schedule.dto';
 import { GetScheduleFilterDto } from './dto/get-schedule-filter.dto';
 import { RolesGuard } from 'src/common/guards/roles.guard';
 import { JwtAuthGuard } from 'src/common/guards/jwt-auth.guard';
+import { Public } from 'src/common/decorator/public.decorator';
 
 @Controller('api/schedule')
 export class ScheduleController {
@@ -26,8 +27,9 @@ export class ScheduleController {
     return this.scheduleService.create(createScheduleDto);
   }
 
+  @Public()
   @Get()
-  @UseGuards(JwtAuthGuard, new RolesGuard(['admin']))
+  // @UseGuards(JwtAuthGuard, new RolesGuard(['admin']))
   findAll(@Query() filter: GetScheduleFilterDto) {
     return this.scheduleService.findAll(filter);
   }

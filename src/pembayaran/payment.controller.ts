@@ -10,6 +10,8 @@ import {
   UseInterceptors,
   UploadedFile,
   BadRequestException,
+  Res,
+  StreamableFile,
 } from '@nestjs/common';
 import { PaymentService } from './payment.service';
 import { VerifyPaymentDto } from './dto/verify-payment.dto';
@@ -20,6 +22,9 @@ import { GetUser } from 'src/common/decorator/get-user.decorator';
 import type { UserFromJwt } from 'src/common/types/user-from-jwt';
 // Import Utility yang baru kita buat
 import { createMulterOptions } from 'src/common/utils/file-upload.util';
+import type { Response } from 'express';
+import { createReadStream } from 'fs';
+import { join } from 'path';
 
 @Controller('api/payments')
 export class PaymentController {
@@ -99,4 +104,12 @@ export class PaymentController {
   private getBookingFileUrl(file: Express.Multer.File): string {
     return `/uploads/payments/${file.filename}`;
   }
+
+  // @Get('uploads/payments/:filename')
+  // async getFile(@Param('filename') filename: string, @Res() res: Response) {
+  //   const filePath = join(process.cwd(), 'uploads/payments', filename);
+
+  //   // Kirim file ke browser
+  //   return res.sendFile(filePath);
+  // }
 }

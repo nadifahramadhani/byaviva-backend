@@ -5,6 +5,7 @@ import {
   Min,
   IsBoolean,
   IsOptional,
+  IsNumber,
 } from 'class-validator';
 
 export class CreateLayananDto {
@@ -12,9 +13,9 @@ export class CreateLayananDto {
   @IsString()
   nama: string;
 
-  @IsNotEmpty()
-  @IsString()
-  kategori: string;
+  // @IsNotEmpty()
+  // @IsString()
+  // kategori: string;
 
   @IsNotEmpty()
   @IsInt()
@@ -28,4 +29,8 @@ export class CreateLayananDto {
   @IsOptional()
   @IsBoolean()
   isActive?: boolean;
+
+  @IsNotEmpty()
+  @IsNumber()
+  konsepId: number;
 }

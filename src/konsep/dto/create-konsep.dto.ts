@@ -12,14 +12,14 @@ export class CreateKonsepDto {
   @IsString()
   judul: string;
 
-  @IsNotEmpty()
-  @IsString()
-  kategori: string;
+  // @IsNotEmpty()
+  // @IsString()
+  // kategori: string;
 
-  @IsNotEmpty()
-  @IsInt()
-  @Min(0)
-  harga: number;
+  // @IsNotEmpty()
+  // @IsInt()
+  // @Min(0)
+  // harga: number;
 
   @IsNotEmpty()
   @IsString()

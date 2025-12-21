@@ -4,7 +4,7 @@ import {
   ConflictException,
   BadRequestException,
 } from '@nestjs/common';
-import { PrismaService } from 'src/common/prisma.service'; // Pastikan path ini benar
+import { PrismaService } from 'src/common/prisma.service';
 import { CreateBookingDto } from '../dto/create-booking.dto';
 import { Konsep } from '@prisma/client';
 
@@ -12,99 +12,141 @@ import { Konsep } from '@prisma/client';
 export class BookingCreateService {
   constructor(private prisma: PrismaService) {}
 
-  // --- HELPER: GENERATE BOOKING NUMBER (TETAP SAMA) ---
+  // --- HELPER: GENERATE BOOKING NUMBER ---
   private async generateBookingNumber(): Promise<string> {
     const prefix = 'SHTBVV';
     const now = new Date();
-    const dateStr = now.toISOString().slice(2, 10).replace(/-/g, ''); // YYMMDD
 
-    const startOfDay = new Date(now.setHours(0, 0, 0, 0));
-    const endOfDay = new Date(now.setHours(23, 59, 59, 999));
+    // [FIX 1] Gunakan WIB untuk generate nomor agar sesuai hari lokal
+    const wibOffset = 7 * 60 * 60 * 1000;
+    const localDate = new Date(now.getTime() + wibOffset);
 
-    const countToday = await this.prisma.booking.count({
+    // Format: YYMMDD
+    const dateStr = localDate.toISOString().slice(2, 10).replace(/-/g, '');
+
+    const todayPrefix = `${prefix}${dateStr}`;
+
+    const lastBooking = await this.prisma.booking.findFirst({
       where: {
-        createdAt: {
-          gte: startOfDay,
-          lte: endOfDay,
+        bookingNumber: {
+          startsWith: todayPrefix,
         },
+      },
+      orderBy: {
+        bookingNumber: 'desc',
       },
     });
 
-    const nextSequence = countToday + 1;
+    let nextSequence = 1;
+
+    if (lastBooking && lastBooking.bookingNumber) {
+      const lastSequenceStr = lastBooking.bookingNumber.slice(-3);
+      const lastSequenceNum = parseInt(lastSequenceStr);
+
+      if (!isNaN(lastSequenceNum)) {
+        nextSequence = lastSequenceNum + 1;
+      }
+    }
+
     const sequenceStr = nextSequence.toString().padStart(3, '0');
 
-    return `${prefix}${dateStr}${sequenceStr}`;
+    return `${todayPrefix}${sequenceStr}`;
   }
 
-  // --- CREATE BOOKING (LOGIC UTAMA - DISESUAIKAN) ---
+  // --- CREATE BOOKING ---
   async create(userId: number, dto: CreateBookingDto) {
-    const tanggalShoot = new Date(dto.tanggalBooking);
+    // ---------------------------------------------------------
+    // 1. LOGIKA PARSE TANGGAL YANG AMAN (FIX TIMEZONE WIB)
+    // ---------------------------------------------------------
+    const rawDate = new Date(dto.tanggalBooking);
+    if (isNaN(rawDate.getTime())) {
+      throw new BadRequestException('Format Tanggal Booking tidak valid');
+    }
 
-    // 1. PARSE WAKTU (Gabungkan Tanggal + Jam)
-    // Asumsi DTO mengirim "10:00" dan "12:00"
-    const startDateTime = new Date(`${dto.tanggalBooking}T${dto.startTime}:00`);
-    const endDateTime = new Date(`${dto.tanggalBooking}T${dto.endTime}:00`);
+    // [FIX 2] Tambahkan 7 Jam (WIB) ke Raw Date sebelum ambil string tanggal
+    // Ini memperbaiki bug dimana jam 17:00 UTC terbaca hari sebelumnya
+    const wibOffset = 7 * 60 * 60 * 1000; // 7 Jam dalam milidetik
+    const dateInWIB = new Date(rawDate.getTime() + wibOffset);
 
-    // 2. CEK KETERSEDIAAN KALENDER (VALIDASI JADWAL)
+    // Ambil string YYYY-MM-DD dari tanggal yang sudah digeser ke WIB
+    const dateOnlyStr = dateInWIB.toISOString().split('T')[0];
+
+    // Gabungkan Tanggal WIB + Jam Input User
+    const startDateTime = new Date(`${dateOnlyStr}T${dto.startTime}:00`);
+    const endDateTime = new Date(`${dateOnlyStr}T${dto.endTime}:00`);
+
+    if (startDateTime >= endDateTime) {
+      throw new BadRequestException('Waktu selesai harus setelah waktu mulai');
+    }
+
+    // Kita gunakan rawDate asli untuk referensi tanggal_shoot di DB (tetap format ISO)
+    const tanggalShoot = rawDate;
+
+    // ---------------------------------------------------------
+    // 2. CEK KETERSEDIAAN
+    // ---------------------------------------------------------
     const existingSchedule = await this.prisma.bookingSchedule.findFirst({
       where: {
-        tanggalBooking: tanggalShoot,
-        // Cek bentrok jam: (StartA < EndB) && (EndA > StartB)
-        startTime: { lte: endDateTime },
-        endTime: { gte: startDateTime },
+        // [FIX 3] Hapus filter 'tanggalBooking: tanggalShoot' disini
+        // Cukup andalkan range waktu absolut (startDateTime s/d endDateTime)
+        // yang sudah kita hitung dengan benar diatas.
+        AND: [
+          { startTime: { lte: endDateTime } }, // Jadwal lain mulai sebelum kita selesai
+          { endTime: { gte: startDateTime } }, // Jadwal lain selesai setelah kita mulai
+          { booking: { status: { not: 'canceled' } } },
+        ],
       },
     });
 
     if (existingSchedule) {
+      // Debugging: Cek di terminal server jadwal mana yang bentrok
+      console.log('CONFLICT DETECTED WITH:', existingSchedule);
       throw new ConflictException(
-        'Maaf, jadwal sudah terisi. Silakan pilih jadwal lain.',
+        'Maaf, jadwal di jam tersebut sudah terisi. Silakan pilih jam lain.',
       );
     }
 
-    // 3. AMBIL DATA LAYANAN (MASTER DATA)
+    // 3. AMBIL DATA LAYANAN
     const layanan = await this.prisma.layanan.findUnique({
       where: { id: dto.layananId },
     });
     if (!layanan) throw new NotFoundException('Layanan tidak ditemukan');
-    if (!layanan.isActive)
-      throw new BadRequestException('Layanan ini sudah tidak aktif');
+    if (!layanan.isActive) throw new BadRequestException('Layanan tidak aktif');
 
-    // 4. AMBIL DATA KONSEP (MASTER DATA - OPSIONAL)
+    // 4. AMBIL DATA KONSEP
     let konsep: Konsep | null = null;
     if (dto.konsepId) {
       konsep = await this.prisma.konsep.findUnique({
         where: { id: dto.konsepId },
       });
       if (!konsep) throw new NotFoundException('Konsep tidak ditemukan');
-      if (!konsep.isActive)
-        throw new BadRequestException('Konsep ini sudah tidak aktif');
+      if (!konsep.isActive) throw new BadRequestException('Konsep tidak aktif');
     }
 
-    // 5. HITUNG KEUANGAN (SNAPSHOT HARGA)
+    // 5. HITUNG KEUANGAN
     const hargaPaket = layanan.harga;
-    const hargaKonsep = konsep ? konsep.harga : 0;
+    const hargaKonsep = 0;
     const subtotal = hargaPaket + hargaKonsep;
-    const discount = 0; // Logic diskon manual/voucher bisa disini
+    const discount = 0;
     const totalAmount = subtotal - discount;
-    const dpAmount = totalAmount * 0.5; // Nominal DP default
 
-    // Generate Nomor Booking
-    const bookingNumber = await this.generateBookingNumber();
+    // 6. GENERATE NOMOR
+    const fixBookingNumber = await this.generateBookingNumber();
 
-    // 6. EKSEKUSI DATABASE DENGAN TRANSACTION
+    // 7. EKSEKUSI TRANSAKSI
     return await this.prisma.$transaction(async (tx) => {
-      // A. Simpan Booking Utama (Status: waiting_payment)
+      // A. Booking Header
       const newBooking = await tx.booking.create({
         data: {
           userId: userId,
           layananId: dto.layananId,
           konsepId: dto.konsepId,
-          bookingNumber: await this.generateBookingNumber(),
-          status: 'waiting_payment', // 👈 Ini kuncinya! Frontend baca ini untuk tampilkan page Upload
+          bookingNumber: fixBookingNumber,
+          status: 'waiting_payment',
         },
       });
 
-      // B. Simpan BookingClient
+      // B. Booking Client
       await tx.bookingClient.create({
         data: {
           bookingId: newBooking.id,
@@ -114,7 +156,7 @@ export class BookingCreateService {
         },
       });
 
-      // C. Simpan Pricing (PENTING: Ini acuan harga DP nanti)
+      // C. Pricing
       await tx.bookingPricing.create({
         data: {
           bookingId: newBooking.id,
@@ -124,54 +166,46 @@ export class BookingCreateService {
           konsepPrice: hargaKonsep,
           subtotal: subtotal,
           discount: discount,
-          totalAmount: totalAmount, // 👈 PaymentService akan baca ini nanti
+          totalAmount: totalAmount,
         },
       });
 
-      // D. Simpan Schedule
+      // D. Schedule
       await tx.bookingSchedule.create({
         data: {
           bookingId: newBooking.id,
-          tanggalBooking: tanggalShoot,
+          tanggalBooking: tanggalShoot, // Simpan referensi tanggal asli
           startTime: startDateTime,
           endTime: endDateTime,
         },
       });
 
-      // E. Simpan Lokasi
+      // E. Lokasi
       await tx.bookingLokasi.create({
         data: { bookingId: newBooking.id, lokasi: dto.lokasi },
       });
 
-      // F. Simpan Diskusi (Jika ada)
+      // F. Diskusi
       if (dto.tanggalDiskusiAwal) {
         await tx.bookingDiskusi.create({
           data: {
             bookingId: newBooking.id,
             tanggalDiskusiAwal: new Date(dto.tanggalDiskusiAwal),
+            // Uncomment jika ada field diskusi akhir
+            tanggalDiskusiAkhir: dto.tanggalDiskusiAkhir
+              ? new Date(dto.tanggalDiskusiAkhir)
+              : null,
           },
         });
       }
 
-      // ❌ [HAPUS BAGIAN INI] ❌
-      // G. Inisiasi Pembayaran DP
-      // Kita TIDAK BUTUH ini. Biarkan tabel pembayaran kosong dulu.
-      /* await tx.pembayaran.create({
-        data: {
-          bookingId: newBooking.id,
-          tipe: 'DP',
-          jumlah: dpAmount,
-          status: 'pending',
-        },
-      });
-      */
-
-      // H. Blokir Kalender (Tetap Ada)
+      // H. BLOKIR KALENDER
+      // 1. SHOOT
       await tx.kalender.create({
         data: {
           bookingId: newBooking.id,
-          title: `Booked: ${dto.clientName}`,
-          category: 'BOOKING',
+          title: `SHOOT: ${dto.clientName}`,
+          category: 'BOOKING', // Sesuaikan dengan Enum jika pakai enum
           tanggal: tanggalShoot,
           startTime: dto.startTime,
           endTime: dto.endTime,
@@ -180,22 +214,52 @@ export class BookingCreateService {
         },
       });
 
-      // I. Catat Log
+      // 2. DISKUSI 1
+      if (dto.tanggalDiskusiAwal) {
+        await tx.kalender.create({
+          data: {
+            bookingId: newBooking.id,
+            title: `DISKUSI 1: ${dto.clientName}`,
+            category: 'DISKUSI',
+            tanggal: new Date(dto.tanggalDiskusiAwal),
+            startTime: '10:00',
+            endTime: '12:00',
+            isBooked: true,
+            deskripsi: 'Jadwal Diskusi Awal / Technical Meeting',
+          },
+        });
+      }
+
+      // 3. DISKUSI 2
+      if (dto.tanggalDiskusiAkhir) {
+        await tx.kalender.create({
+          data: {
+            bookingId: newBooking.id,
+            title: `DISKUSI 2: ${dto.clientName}`,
+            category: 'DISKUSI',
+            tanggal: new Date(dto.tanggalDiskusiAkhir),
+            startTime: '10:00',
+            endTime: '12:00',
+            isBooked: true,
+            deskripsi: 'Jadwal Diskusi Akhir / Final Check',
+          },
+        });
+      }
+
+      // I. Log Activity
       await tx.bookingLog.create({
         data: {
           bookingId: newBooking.id,
           newStatus: 'waiting_payment',
-          catatan: 'Booking dibuat user, menunggu pembayaran DP',
+          catatan: `Booking dibuat. Kalender diupdate untuk Shoot & Diskusi.`,
         },
       });
 
-      // Return data
       return await tx.booking.findUnique({
         where: { id: newBooking.id },
         include: {
           pricing: true,
           schedule: true,
-          // pembayaran: true, // 👈 Ini nanti bakal return array kosong [], gak masalah
           client: true,
         },
       });

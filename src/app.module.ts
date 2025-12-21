@@ -12,6 +12,8 @@ import { RescheduleModule } from './reschedule/reschedule.module';
 import { ScheduleModule } from './schedule/schedule.module';
 import { FolderModule } from './folder/folder.module';
 import { HasilFotoModule } from './hasil-foto/hasil-foto.module';
+import { ServeStaticModule } from '@nestjs/serve-static';
+import { join } from 'path';
 
 @Module({
   imports: [
@@ -28,6 +30,11 @@ import { HasilFotoModule } from './hasil-foto/hasil-foto.module';
     ScheduleModule,
     FolderModule,
     HasilFotoModule,
+
+    ServeStaticModule.forRoot({
+      rootPath: join(process.cwd(), 'uploads'),
+      serveRoot: '/api/uploads',
+    }),
   ],
 })
 export class AppModule {}

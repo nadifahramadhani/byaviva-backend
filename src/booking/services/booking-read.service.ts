@@ -19,6 +19,7 @@ export class BookingReadService {
         client: true, // Include client info
         schedule: true,
         pembayaran: true,
+        lokasi: true,
       },
       orderBy: { createdAt: 'asc' },
     });
@@ -53,7 +54,8 @@ export class BookingReadService {
         client: true,
         schedule: true,
         pembayaran: true,
-        konsep: true, // Admin butuh lihat konsep buat persiapan
+        konsep: true,
+        lokasi: true, // Admin butuh lihat konsep buat persiapan
       },
       orderBy: {
         schedule: {
