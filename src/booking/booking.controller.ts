@@ -8,17 +8,19 @@ import {
   ParseIntPipe,
   Patch,
   Query,
+  Res,
 } from '@nestjs/common';
 import { BookingCreateService } from './services/booking-create.service';
 import { BookingReadService } from './services/booking-read.service';
 import { BookingUpdateService } from './services/booking-update.service';
-import { HistoryBookingService } from './services/history-booking.service'; // Pastikan import ini ada
+import { HistoryBookingService } from './services/history-booking.service';
 import { CreateBookingDto } from './dto/create-booking.dto';
 import { RolesGuard } from 'src/common/guards/roles.guard';
 import { JwtAuthGuard } from 'src/common/guards/jwt-auth.guard';
 import { GetUser } from 'src/common/decorator/get-user.decorator';
 import type { UserFromJwt } from 'src/common/types/user-from-jwt';
 import { UpdateStatusDto } from './dto/update-status.dto';
+import type { Response } from 'express';
 
 @Controller('api/booking')
 export class BookingController {
@@ -30,68 +32,59 @@ export class BookingController {
   ) {}
 
   // =================================================================
-  // 1. ENDPOINT KHUSUS / STATIS (WAJIB DI TARUH DI ATAS)
+  // 1. ENDPOINT KHUSUS / STATIS
   // =================================================================
 
-  // 1. BUAT BOOKING BARU
   @Post()
   @UseGuards(JwtAuthGuard, new RolesGuard(['user', 'admin']))
   async create(
     @GetUser() user: UserFromJwt,
     @Body() createBookingDto: CreateBookingDto,
   ) {
-    try {
-      console.log('================= MULAI DEBUG BOOKING =================');
-      console.log('1. User yang request:', user);
-      console.log(
-        '2. Data dari Frontend:',
-        JSON.stringify(createBookingDto, null, 2),
-      );
-
-      if (!user || !user.id) {
-        throw new Error('FATAL: User ID tidak terdeteksi dari Token!');
-      }
-
-      console.log('3. Mengirim data ke Service...');
-      const result = await this.createService.create(user.id, createBookingDto);
-
-      console.log('4. SUKSES! Hasil:', result);
-      console.log('================= SELESAI DEBUG =================');
-
-      return result;
-    } catch (error) {
-      console.error('!!!!!!!!!!!!!!!!!! TERJADI ERROR !!!!!!!!!!!!!!!!!!');
-      console.error('Pesan Error:', error.message);
-      console.error('Stack Trace:', error.stack);
-      console.error('!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!');
-
-      // Lempar error agar Frontend tahu (tapi server tidak crash total)
-      throw error;
-    }
+    return this.createService.create(user.id, createBookingDto);
   }
 
-  // 2. LIHAT HISTORY SAYA
   @Get('my-bookings')
   @UseGuards(JwtAuthGuard, new RolesGuard(['user', 'admin']))
   findMyBookings(@GetUser() user: UserFromJwt) {
     return this.readService.findMyBookings(user.id);
   }
 
-  // 3. ADMIN: LIHAT SEMUA
+  // --- ADMIN: LIHAT SEMUA (DENGAN FILTER) ---
   @Get('admin/all')
   @UseGuards(JwtAuthGuard, new RolesGuard(['admin']))
-  findAll() {
-    return this.readService.findAll();
+  findAll(
+    @Query('page') page: number,
+    @Query('limit') limit: number,
+    @Query('search') search: string,
+    @Query('status') status: string,
+    @Query('package') pkg: string,
+    @Query('sort') sort: string,
+  ) {
+    return this.readService.findAll(
+      page ? Number(page) : 1,
+      limit ? Number(limit) : 10,
+      search,
+      status,
+      pkg,
+      sort,
+    );
   }
 
-  @Get('upcooming')
+  // --- ADMIN: LIHAT UPCOMING (DENGAN FILTER) ---
+  @Get('upcooming') // Typo dipertahankan sesuai request (agar frontend tidak error)
   @UseGuards(JwtAuthGuard, new RolesGuard(['admin']))
-  findUpcoming() {
-    return this.readService.findUpcoming();
+  findUpcoming(
+    @Query('search') search: string,
+    @Query('status') status: string,
+    @Query('package') pkg: string,
+    @Query('sort') sort: string,
+  ) {
+    // Kita kirim parameter filter ke service
+    return this.readService.findUpcoming(search, status, pkg, sort);
   }
 
   // --- DASHBOARD & STATISTIK ---
-
   @Get('summary')
   @UseGuards(JwtAuthGuard, new RolesGuard(['admin']))
   async getSummary() {
@@ -104,13 +97,19 @@ export class BookingController {
     @Query('page') page: number,
     @Query('limit') limit: number,
     @Query('search') search: string,
-    @GetUser() user: UserFromJwt, // 2. Tangkap data user dari Token
+    @Query('status') status: string,
+    @Query('sort') sort: string,
+    @Query('package') pkg: string,
+    @GetUser() user: UserFromJwt,
   ) {
     return await this.historySevice.getHistory(
       page ? Number(page) : 1,
       limit ? Number(limit) : 10,
       search,
-      user, // 3. Kirim data user ke Service
+      user,
+      status,
+      sort,
+      pkg,
     );
   }
 
@@ -134,11 +133,34 @@ export class BookingController {
     );
   }
 
+  @Get('history/export')
+  @UseGuards(JwtAuthGuard, new RolesGuard(['admin', 'user']))
+  async exportHistory(
+    @Res() res: Response,
+    @Query('search') search: string,
+    @Query('status') status: string,
+    @Query('package') pkg: string,
+    @Query('sort') sort: string,
+    @Query('startDate') startDate: string,
+    @Query('endDate') endDate: string,
+    @GetUser() user: UserFromJwt,
+  ) {
+    return this.historySevice.exportHistory(
+      res,
+      search,
+      status,
+      pkg,
+      sort,
+      user,
+      startDate,
+      endDate,
+    );
+  }
+
   // =================================================================
-  // 2. ENDPOINT DINAMIS / PARAMETER (WAJIB DI TARUH PALING BAWAH)
+  // 2. ENDPOINT DINAMIS
   // =================================================================
 
-  // 4. LIHAT DETAIL SATU BOOKING (:id menangkap APAPUN, jadi harus terakhir)
   @Get(':id')
   @UseGuards(JwtAuthGuard, new RolesGuard(['user', 'admin']))
   async findOne(
@@ -148,7 +170,6 @@ export class BookingController {
     return this.readService.findOne(id, user);
   }
 
-  // 5. UPDATE STATUS
   @Patch(':id/status')
   @UseGuards(JwtAuthGuard, new RolesGuard(['admin']))
   async updateStatus(

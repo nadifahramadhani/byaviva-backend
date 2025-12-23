@@ -12,56 +12,141 @@ export class BookingReadService {
   constructor(private prisma: PrismaService) {}
 
   // --- GET ALL BOOKINGS (Admin) ---
-  async findAll() {
-    return this.prisma.booking.findMany({
-      include: {
-        layanan: true,
-        client: true, // Include client info
-        schedule: true,
-        pembayaran: true,
-        lokasi: true,
+  async findAll(
+    page: number = 1,
+    limit: number = 10,
+    search?: string,
+    statusFilter?: string,
+    packageFilter?: string,
+    sortBy?: string,
+  ) {
+    const skip = (page - 1) * limit;
+
+    // SETUP FILTER
+    const whereCondition: any = {};
+
+    if (search) {
+      whereCondition.AND = {
+        OR: [
+          { bookingNumber: { contains: search, mode: 'insensitive' } },
+          { client: { clientName: { contains: search, mode: 'insensitive' } } },
+        ],
+      };
+    }
+
+    if (statusFilter && statusFilter !== 'all') {
+      whereCondition.status = statusFilter;
+    }
+
+    if (packageFilter && packageFilter !== 'all') {
+      whereCondition.layanan = { nama: packageFilter };
+    }
+
+    // SETUP SORT
+    let orderBy: any = { createdAt: 'desc' };
+    if (sortBy === 'oldest') orderBy = { createdAt: 'asc' };
+    else if (sortBy === 'price_high')
+      orderBy = { pricing: { totalAmount: 'desc' } };
+    else if (sortBy === 'price_low')
+      orderBy = { pricing: { totalAmount: 'asc' } };
+
+    const [data, total] = await Promise.all([
+      this.prisma.booking.findMany({
+        where: whereCondition,
+        skip,
+        take: Number(limit),
+        orderBy: orderBy,
+        include: {
+          layanan: true,
+          client: true,
+          schedule: true,
+          pembayaran: true,
+          lokasi: true,
+          pricing: true,
+        },
+      }),
+      this.prisma.booking.count({ where: whereCondition }),
+    ]);
+
+    return {
+      data,
+      meta: {
+        total,
+        page: Number(page),
+        lastPage: Math.ceil(total / limit),
       },
-      orderBy: { createdAt: 'asc' },
-    });
+    };
   }
 
   // --- GET UPCOMING BOOKINGS (Admin - Tab "Upcoming") ---
-  // Menampilkan booking dalam rentang 7 hari ke depan
-  async findUpcoming() {
+  // Sekarang support Filter & Search juga!
+  async findUpcoming(
+    search?: string,
+    statusFilter?: string,
+    packageFilter?: string,
+    sortBy?: string,
+  ) {
     const today = new Date();
-    // Set jam ke 00:00:00 agar booking hari ini tetap terambil walau jamnya sudah lewat
     today.setHours(0, 0, 0, 0);
 
     const nextWeek = new Date();
-    // Tambah 7 hari ke depan
     nextWeek.setDate(today.getDate() + 7);
     nextWeek.setHours(23, 59, 59, 999);
 
-    return this.prisma.booking.findMany({
-      where: {
-        schedule: {
-          // Asumsi nama kolom tanggal di tabel Schedule adalah 'tanggalBooking'
-          tanggalBooking: {
-            gte: today, // Lebih besar atau sama dengan hari ini
-            lte: nextWeek, // Lebih kecil atau sama dengan 7 hari lagi
-          },
+    // 1. Base Filter (Tanggal)
+    const whereCondition: any = {
+      schedule: {
+        tanggalBooking: {
+          gte: today,
+          lte: nextWeek,
         },
-        // // Opsional: Filter status (misal hanya yang confirm/pending, bukan cancel)
-        // status: { not: 'cancelled' },
       },
+    };
+
+    // 2. Apply Dynamic Filters (Sama seperti findAll)
+    if (search) {
+      whereCondition.AND = {
+        OR: [
+          { bookingNumber: { contains: search, mode: 'insensitive' } },
+          { client: { clientName: { contains: search, mode: 'insensitive' } } },
+        ],
+      };
+    }
+
+    if (statusFilter && statusFilter !== 'all') {
+      whereCondition.status = statusFilter;
+    }
+
+    if (packageFilter && packageFilter !== 'all') {
+      whereCondition.layanan = { nama: packageFilter };
+    }
+
+    // 3. Sorting
+    // Default Upcoming: Berdasarkan Tanggal Event (ASC) agar yang terdekat muncul duluan
+    let orderBy: any = { schedule: { tanggalBooking: 'asc' } };
+
+    // Jika user memilih sorting lain, kita override
+    if (sortBy === 'price_high') {
+      orderBy = { pricing: { totalAmount: 'desc' } };
+    } else if (sortBy === 'price_low') {
+      orderBy = { pricing: { totalAmount: 'asc' } };
+    }
+    // Note: Jika 'newest' / 'oldest' (created_at), sebaiknya untuk upcoming
+    // tetap default tanggal booking, kecuali user memaksa.
+    // Di sini saya biarkan default tanggal booking agar UX upcoming tetap terjaga.
+
+    return this.prisma.booking.findMany({
+      where: whereCondition,
       include: {
         layanan: true,
         client: true,
         schedule: true,
         pembayaran: true,
         konsep: true,
-        lokasi: true, // Admin butuh lihat konsep buat persiapan
+        lokasi: true,
+        pricing: true,
       },
-      orderBy: {
-        schedule: {
-          tanggalBooking: 'asc', // PENTING: Urutkan dari tanggal shooting TERDEKAT (bukan createdAt)
-        },
-      },
+      orderBy: orderBy,
     });
   }
 
@@ -73,7 +158,7 @@ export class BookingReadService {
         layanan: true,
         schedule: true,
         pembayaran: true,
-        pricing: true, // User perlu lihat total harga
+        pricing: true,
       },
       orderBy: { createdAt: 'desc' },
     });
@@ -81,38 +166,29 @@ export class BookingReadService {
 
   // --- GET DETAIL BOOKING ---
   async findOne(id: number, user: UserFromJwt) {
-    // 1. Cari data booking beserta semua relasinya
     const booking = await this.prisma.booking.findUnique({
       where: { id },
       include: {
-        // Data Utama
         layanan: true,
         konsep: true,
-
-        // Data Detail (Relasi)
-        client: true, // Info Tamu (Nama, HP)
-        schedule: true, // Jadwal (Tanggal, Jam)
-        pricing: true, // Rincian Harga
-        lokasi: true, // Lokasi Shoot
-        pembayaran: true, // Status Bayar (DP/Lunas)
-        diskusi: true, // Diskusi (opsional)
-        folder: true, // Folder GDrive hasil foto (jika ada)
-
-        // Log History (biar user tau statusnya berubah kapan)
+        client: true,
+        schedule: true,
+        pricing: true,
+        lokasi: true,
+        pembayaran: true,
+        diskusi: true,
+        folder: true,
         logs: {
           orderBy: { createdAt: 'desc' },
-          take: 10, // Ambil 10 log terakhir
+          take: 10,
         },
       },
     });
 
-    // 2. Validasi Ketersediaan Data
     if (!booking) {
       throw new NotFoundException(`Booking dengan ID ${id} tidak ditemukan`);
     }
 
-    // 3. VALIDASI HAK AKSES (SECURITY)
-    // Jika User BUKAN Admin DAN User BUKAN Pemilik Booking -> Tolak
     const isAdmin = user.role === 'admin';
     const isOwner = booking.userId === user.id;
 

@@ -331,9 +331,10 @@ export class RescheduleService {
       where: whereCondition,
       orderBy: { createdAt: 'desc' },
       select: {
-        // Data Utama
-        // id: true,
-        // bookingId: true,
+        // 👇 PENTING: HAPUS KOMENTAR DISINI AGAR ID DIKIRIM
+        id: true, // ✅ INI WAJIB ADA
+        bookingId: true, // ✅ INI JUGA SEBAIKNYA ADA (Opsional tapi berguna)
+
         oldDate: true,
         newDate: true,
         alasan: true,
@@ -349,6 +350,22 @@ export class RescheduleService {
                 clientName: true,
               },
             },
+          },
+        },
+      },
+    });
+  }
+
+  async findOne(id: number) {
+    // 👇 Ubah 'rescheduleLog' menjadi 'reqReschedule' (sesuai schema/kode sebelumnya)
+    return this.prisma.reqReschedule.findUnique({
+      where: { id },
+      include: {
+        booking: {
+          include: {
+            client: true,
+            layanan: true,
+            lokasi: true,
           },
         },
       },

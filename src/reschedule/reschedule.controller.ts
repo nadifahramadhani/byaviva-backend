@@ -47,7 +47,7 @@ export class RescheduleController {
   // 3. API Status (Dipanggil di halaman Status Reschedule)
   // GET /reschedule/status/105 (dimana 105 adalah bookingId)
   @Get('status/:bookingId')
-  @UseGuards(JwtAuthGuard, new RolesGuard(['user']))
+  @UseGuards(JwtAuthGuard, new RolesGuard(['user', 'admin']))
   async getRescheduleLogs(
     @GetUser() user: UserFromJwt,
     @Param('bookingId', ParseIntPipe) bookingId: number,
@@ -75,5 +75,11 @@ export class RescheduleController {
       throw new ForbiddenException('Access denied');
     }
     return await this.rescheduleService.getAllReschedules();
+  }
+
+  @Get(':id')
+  @UseGuards(JwtAuthGuard, new RolesGuard(['admin']))
+  async getRescheduleDetail(@Param('id', ParseIntPipe) id: number) {
+    return await this.rescheduleService.findOne(id);
   }
 }
