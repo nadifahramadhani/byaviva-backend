@@ -69,12 +69,14 @@ export class KonsepService {
   }
 
   async update(id: number, dto: Partial<CreateKonsepDto>): Promise<Konsep> {
-    // Cek dulu ada gak barangnya
+    // [DEBUG] Cek apakah fotoUrl ada di sini
+    console.log('Update Service menerima data:', dto);
+
     await this.findOne(id);
 
     return await this.prisma.konsep.update({
       where: { id },
-      data: dto,
+      data: dto, // Prisma akan update semua field yang ada di object 'dto'
     });
   }
 

@@ -1,6 +1,8 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { PrismaService } from 'src/common/prisma.service';
 import { UploadHasilFotoDto } from './dto/upload-hasil-foto.dto';
+import * as fs from 'fs'; // [IMPORT]
+import * as path from 'path'; // [IMPORT]
 
 @Injectable()
 export class HasilFotoService {
@@ -23,27 +25,30 @@ export class HasilFotoService {
       );
     }
 
+    // [MODIFIKASI] Tentukan Base URL Server Backend
+    // Sebaiknya ambil dari .env, tapi kita beri default http://localhost:3000
+    const baseUrl = process.env.APP_URL || 'http://localhost:3000';
+
     // 2. Siapkan Data untuk Bulk Insert
-    // Kita map setiap file menjadi object yang siap disimpan
     const photosData = files.map((file) => {
-      const fileUrl = `/uploads/results/${file.filename}`;
+      // [MODIFIKASI] Gabungkan Base URL dengan Path File
+      // Hasilnya: "http://localhost:3000/uploads/results/foto-abc.png"
+      const fileUrl = `${baseUrl}/uploads/results/${file.filename}`;
 
       return {
         folderId: folderId,
-        fileUrl: fileUrl,
-        // Untuk thumbnail, idealnya pakai library 'sharp' untuk resize gambar.
-        // Untuk sekarang kita samakan dulu dengan file aslinya.
+        fileUrl: fileUrl, // <--- Sekarang ini sudah URL lengkap
         thumbnailUrl: fileUrl,
-        deskripsi: dto.deskripsi || file.originalname, // Default deskripsi = nama file asli
+        deskripsi: dto.deskripsi || file.originalname,
       };
     });
 
-    // 3. Simpan ke Database (createMany lebih efisien untuk bulk)
+    // 3. Simpan ke Database
     await this.prisma.hasilFoto.createMany({
       data: photosData,
     });
 
-    // 4. Return data yang baru disimpan
+    // 4. Return data
     return {
       message: `Berhasil mengupload ${files.length} foto ke folder "${folder.nama}"`,
       folderId: folderId,
@@ -53,13 +58,36 @@ export class HasilFotoService {
   }
 
   // --- DELETE PHOTO ---
-  // Fitur penting kalau admin salah upload
   async remove(id: number) {
+    // 1. Cari data foto di database
     const foto = await this.prisma.hasilFoto.findUnique({ where: { id } });
     if (!foto) throw new NotFoundException('Foto tidak ditemukan');
 
-    // Note: Idealnya disini hapus juga file fisiknya menggunakan fs.unlink()
+    // 2. Hapus File Fisik
+    try {
+      // Logic: Ambil nama file dari URL (http://localhost:3000/.../namafile.png)
+      // Kita split berdasarkan '/' dan ambil bagian terakhir
+      const fileName = foto.fileUrl.split('/').pop();
 
+      if (fileName) {
+        // Gabungkan path ke folder public fisik
+        const filePath = path.join(
+          process.cwd(),
+          'public/uploads/results',
+          fileName,
+        );
+
+        // Cek apakah file ada, lalu hapus
+        if (fs.existsSync(filePath)) {
+          fs.unlinkSync(filePath);
+        }
+      }
+    } catch (error) {
+      console.error('Gagal menghapus file fisik:', error);
+      // Kita lanjutkan delete DB meskipun file fisik gagal dihapus (opsional)
+    }
+
+    // 3. Hapus data dari Database
     return this.prisma.hasilFoto.delete({ where: { id } });
   }
 }

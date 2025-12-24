@@ -4,6 +4,6 @@ import { KonsepController } from './konsep.controller';
 
 @Module({
   providers: [KonsepService],
-  controllers: [KonsepController]
+  controllers: [KonsepController],
 })
 export class KonsepModule {}

@@ -10,17 +10,46 @@ import {
   ParseIntPipe,
   HttpCode,
   HttpStatus,
+  UseInterceptors, // [BARU]
+  UploadedFile, // [BARU]
+  Req, // [BARU]
 } from '@nestjs/common';
-
+import { FileInterceptor } from '@nestjs/platform-express'; // [BARU]
+import type { Request } from 'express'; // <--- Tambahkan 'type'
 import { KonsepService } from './konsep.service';
 import { CreateKonsepDto } from './dto/create-konsep.dto';
 import { UpdateKonsepDto } from './dto/update-konsep.dto';
 import { RolesGuard } from 'src/common/guards/roles.guard';
 import { JwtAuthGuard } from 'src/common/guards/jwt-auth.guard';
+import { createMulterOptions } from 'src/common/utils/file-upload.util';
 
 @Controller('api/konsep')
 export class KonsepController {
   constructor(private readonly konsepService: KonsepService) {}
+
+  // URL: POST /api/konsep/upload
+  @Post('upload')
+  @UseGuards(JwtAuthGuard, new RolesGuard(['admin'])) // Hanya admin yang boleh upload
+  @UseInterceptors(
+    // Gunakan util kamu: simpan di public/uploads, prefix nama file 'konsep'
+    FileInterceptor('file', createMulterOptions('./public/uploads', 'konsep')),
+  )
+  uploadImage(@UploadedFile() file: Express.Multer.File, @Req() req: Request) {
+    if (!file) {
+      throw new Error('File tidak ditemukan');
+    }
+
+    // Construct Public URL
+    const protocol = req.protocol;
+    const host = req.get('host');
+    const fileUrl = `${protocol}://${host}/uploads/${file.filename}`;
+
+    return {
+      success: true,
+      url: fileUrl,
+      fileName: file.filename,
+    };
+  }
 
   // GET public
   @Get('')

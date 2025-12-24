@@ -31,9 +31,11 @@ import { join } from 'path';
     FolderModule,
     HasilFotoModule,
 
+    // [PERBAIKAN KONFIGURASI STATIC FILE]
     ServeStaticModule.forRoot({
-      rootPath: join(process.cwd(), 'uploads'),
-      serveRoot: '/api/uploads',
+      // Arahkan ke folder 'public' di root project
+      rootPath: join(process.cwd(), 'public'),
+      serveRoot: '/',
     }),
   ],
 })

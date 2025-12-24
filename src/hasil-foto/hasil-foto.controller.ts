@@ -27,11 +27,13 @@ export class HasilFotoController {
   @UseGuards(JwtAuthGuard, new RolesGuard(['admin'])) // Hanya Admin yang boleh setor foto
   @UseInterceptors(
     // Max 20 file sekali upload, simpan di folder './uploads/results'
-    FilesInterceptor(
-      'files',
-      20,
-      createMulterOptions('./uploads/results', 'foto'),
-    ),
+    FilesInterceptor('files', 20, {
+      ...createMulterOptions('./public/uploads/results', 'foto'),
+      // [PERBAIKAN] Tambahkan opsi limits di sini
+      limits: {
+        fileSize: 50 * 1024 * 1024, // Limit per file: 50 MB (sesuaikan kebutuhan)
+      },
+    }),
   )
   async uploadMultiple(
     @Param('folderId', ParseIntPipe) folderId: number,

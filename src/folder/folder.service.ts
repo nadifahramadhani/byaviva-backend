@@ -90,6 +90,34 @@ export class FolderService {
     });
   }
 
+  async createSubFolder(parentId: number, nama: string) {
+    // 1. Cek apakah Parent Folder ada
+    const parentFolder = await this.prisma.folder.findUnique({
+      where: { id: parentId },
+    });
+
+    if (!parentFolder) {
+      throw new NotFoundException(
+        `Folder induk dengan ID ${parentId} tidak ditemukan.`,
+      );
+    }
+
+    // 2. Buat Path Baru (Simulasi append path)
+    // Jika integrasi GDrive asli, logic upload GDrive ada di sini.
+    // Untuk database saja:
+    const newPath = `${parentFolder.path}/${nama}`;
+
+    // 3. Simpan ke Database
+    return this.prisma.folder.create({
+      data: {
+        nama: nama,
+        path: newPath,
+        parentId: parentId,
+        bookingId: null, // Sub-folder tidak perlu bookingId (karena sudah link ke parent)
+      },
+    });
+  }
+
   // --- GET ALL FOLDERS ---
   async findAll() {
     return this.prisma.folder.findMany({

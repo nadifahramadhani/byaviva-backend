@@ -6,6 +6,7 @@ import {
   Param,
   UseGuards,
   ParseIntPipe,
+  BadRequestException,
 } from '@nestjs/common';
 import { FolderService } from './folder.service';
 import { CreateFolderDto } from './dto/create-folder.dto';
@@ -28,6 +29,16 @@ export class FolderController {
   @UseGuards(JwtAuthGuard, new RolesGuard(['admin']))
   async createManual(@Body() dto: CreateFolderDto) {
     return this.folderService.createManual(dto);
+  }
+
+  @Post('create-subfolder')
+  @UseGuards(JwtAuthGuard, new RolesGuard(['admin']))
+  async createSubFolder(@Body() body: { parentId: number; nama: string }) {
+    // Validasi sederhana
+    if (!body.parentId || !body.nama) {
+      throw new BadRequestException('Parent ID dan Nama Folder wajib diisi');
+    }
+    return this.folderService.createSubFolder(body.parentId, body.nama);
   }
 
   // Get All Root Folders (Admin Management)

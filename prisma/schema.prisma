@@ -71,7 +71,7 @@ model User {
 // Konsep adalah "Wadah"-nya. Contoh: "Intimate Rustic", "Modern Indoor"
 model Konsep {
   id        Int      @id @default(autoincrement())
-  kode      String   @unique
+  // kode      String   @unique
   judul     String   // Contoh: "Intimate Rustic"
   deskripsi String?  @db.Text
   fotoUrl   String   @map("foto_url") // Thumbnail Konsep
@@ -88,12 +88,13 @@ model Konsep {
 // Layanan adalah item didalam konsep. Contoh: "Paket Foto Rustic A", "Dekor Rustic"
 model Layanan {
   id          Int      @id @default(autoincrement())
-  kode        String   @unique
+  // kode        String   @unique
   nama        String   // Contoh: "Rustic Gold Package"
   // HAPUS kolom 'kategori' string manual, karena sekarang kategori = nama konsep
 
   harga       Int      // Harga spesifik paket ini
   deskripsi   String   @db.Text
+  fotoUrl     String?  @map("foto_url")
   isActive    Boolean  @default(true)
 
   // FOREIGN KEY: Menempel ke Konsep
